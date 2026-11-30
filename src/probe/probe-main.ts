@@ -80,7 +80,7 @@ interface PageRecord {
   nextMaxId: unknown;
   hasMore: unknown;
   bigList: unknown;
-  otherKeys: string[];
+  other: Record<string, unknown>;
   newPks: number;
   pks: string[];
 }
@@ -100,7 +100,8 @@ async function walk(tab: InstagramTab, ownPk: string, which: 'followers' | 'foll
         const at = typeof script === 'string' ? /\/(?:followers|following)\/\?count=/.exec(script) : null;
         if (at === null) return result;
         const cursor = /max_id=' \+ encodeURIComponent\("([^"]*)"\)/.exec(script)?.[1] ?? null;
-        const env = result as { ok?: boolean; status?: number; json?: Record<string, unknown> };
+        const raw = result as { ok?: boolean; status?: number; json?: Record<string, unknown>; text?: string };
+        const env = { ...raw, json: raw.json ?? (typeof raw.text === 'string' ? (safeParse(raw.text) as Record<string, unknown>) : undefined) };
         const users = Array.isArray(env.json?.users) ? (env.json?.users as Array<{ pk?: unknown }>) : null;
         const pks = (users ?? []).map((u) => String(u.pk));
         const fresh = pks.filter((p) => !seen.has(p));
@@ -108,13 +109,12 @@ async function walk(tab: InstagramTab, ownPk: string, which: 'followers' | 'foll
         pages.push({
           n: pages.length + 1,
           cursorSent: cursor,
-          ok: env.ok === true,
-          status: env.status ?? -1,
+          ok: env.ok === true, status: env.status ?? -1,
           rows: users?.length ?? null,
           nextMaxId: env.json?.next_max_id ?? null,
           hasMore: env.json?.has_more ?? null,
           bigList: env.json?.big_list ?? null,
-          otherKeys: Object.keys(env.json ?? {}).filter((k) => k !== 'users'),
+          other: { ...env.json, users: undefined },
           newPks: fresh.length,
           pks,
         });
@@ -153,7 +153,7 @@ async function dialogRequests(tab: InstagramTab, ownUsername: string): Promise<v
       (body) => {
         const json = safeParse(body) as Record<string, unknown>;
         const users = Array.isArray(json.users) ? json.users.length : null;
-        Object.assign(entry, { rows: users, nextMaxId: json.next_max_id ?? null, rankingToken: json.follow_ranking_token ?? null });
+        Object.assign(entry, { rows: users, other: { ...json, users: undefined } });
       },
       () => {},
     );
