@@ -50,7 +50,7 @@ test.each([false, true])('fresh selection %s controls whether the scheduler reco
   } });
   store.addTarget({ accountPk: 'source', source: 'seed', status: 'active', chainIndex: 0 });
   store.observe({ accountPk: 'a', observedAt: clock.now(), source: 'profile',
-    fields: { username: 'alice', followers: 500, following: 0 } });
+    fields: { username: 'alice', followers: 6000, following: 0, isPrivate: true, mutuals: 20 } });
   store.upsertFollowRecord({ accountPk: 'a', targetPk: 'source', state: 'queued', retryCount: 0, score: 0 });
   const scheduler = new ChurnScheduler({ store, clock, actions: new FakeActions(),
     rate: new RateGovernor(store, clock, { dailyHardCeiling: 100 }), cfg: DEFAULT_CONFIGS.churn,
@@ -58,7 +58,7 @@ test.each([false, true])('fresh selection %s controls whether the scheduler reco
     mayFollow: (record) => frontier.allowsFollow(record) });
   frontier.refreshQuality();
   expect(scheduler.nextDue(clock.now(), 'follow')).toBeNull();
-  store.observe({ accountPk: 'a', observedAt: clock.now() + 1, source: 'profile', fields: { following: 550 } });
+  store.observe({ accountPk: 'a', observedAt: clock.now() + 1, source: 'profile', fields: { following: 6000 } }); // now an ideal profile: score 1
   frontier.refreshQuality();
   expect(frontier.goodQueuedCount('source')).toBe(1);
   const picked = scheduler.nextDue(clock.now(), 'follow');

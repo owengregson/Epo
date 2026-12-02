@@ -5,6 +5,7 @@
  */
 
 import type { InstagramTab } from '@/adapter/tab';
+import { followingHeadProbe } from '@/probe/list-head';
 import { traffic } from '@/probe/traffic';
 import { unfollowHoverProbe } from '@/probe/unfollow-hover';
 
@@ -20,4 +21,9 @@ export const SOLO_PHASES: Record<string, (tab: InstagramTab, out: string) => Pro
    * while the menu opens. Opens the menu, never confirms (`EPO_PROBE_TARGET`).
    */
   'unfollow-hover': unfollowHoverProbe,
+  /**
+   * ONE request: the plain-form head of our own following list with one `EPO_PROBE_PARAM` key=value (a sort order
+   * to test as a newest-first head). No health visit, no retry, no second page.
+   */
+  'following-head': followingHeadProbe,
 };

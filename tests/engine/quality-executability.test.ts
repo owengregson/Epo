@@ -21,7 +21,7 @@ function batch(username: string | undefined = 'fifth', target = true): FollowRec
   return Array.from({ length: 5 }, (_, i) => {
     const pk = `person-${i}`;
     store.observe({ accountPk: pk, observedAt: clock.now(), source: 'profile',
-      fields: { username: i === 4 ? username : pk, followers: 1000, following: 1100 } });
+      fields: { username: i === 4 ? username : pk, followers: 4000, following: 4400 } });
     const record: FollowRecord = { accountPk: pk, targetPk: 'source', state: 'queued', retryCount: 0, score: 1 };
     store.upsertFollowRecord(record);
     return record;

@@ -19,10 +19,11 @@ test("the scorer's recommendations are today's defaults, one declaration", () =>
 });
 
 test('the v1 defaults restate the policy (the frozen v1 file keeps its own copy)', () => {
-  const { RATIO_CURVE, AUDIENCE_SIZE, PRIVATE_EDGE, RECOMMENDED, V1_MIGRATION } = SETTINGS_POLICY;
+  const { AUDIENCE_SIZE, RECOMMENDED, V1_MIGRATION } = SETTINGS_POLICY;
+  // The v1 scoring defaults are history (V1_MIGRATION), so an untouched v1 file migrates to today's model.
   expect(DEFAULT_SETTINGS).toMatchObject({
-    ...RATIO_CURVE, minFollowers: AUDIENCE_SIZE.everyday.min, maxFollowers: AUDIENCE_SIZE.everyday.max,
-    privateBoost: PRIVATE_EDGE, minPoolSize: RECOMMENDED.minPoolSize, lowWaterCandidates: RECOMMENDED.lowWaterCandidates,
+    ...V1_MIGRATION.ratioCurve, minFollowers: AUDIENCE_SIZE.everyday.min, maxFollowers: AUDIENCE_SIZE.everyday.max,
+    privateBoost: V1_MIGRATION.privateEdge, minPoolSize: RECOMMENDED.minPoolSize, lowWaterCandidates: RECOMMENDED.lowWaterCandidates,
     minFollowBackRate: RECOMMENDED.minFollowBackRate, pruneDailyLimit: V1_MIGRATION.pruneDailyLimit,
     followbackSweepHours: V1_MIGRATION.followbackSweepHours,
   });

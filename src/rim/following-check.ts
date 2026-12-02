@@ -1,12 +1,14 @@
 /**
  * The following check (step G, spec §9.1–9.3): our own following list read whole — the ordered
  * response plus one plain probe, through the walker's whole-list rule — so outside changes are known
- * exactly. Each row is written as it parses; only a verified-complete read removes an edge: managed
- * records the owner unfollowed become `external`, and accounts the owner followed are outside follows.
+ * exactly. Each row is written as it parses; only a verified-complete read that covers the own header
+ * removes an edge: managed records the owner unfollowed become `external`, and accounts the owner
+ * followed are outside follows. A "complete" read short of the header proves nothing (2026-11-13).
  */
 
 import type { Sentinel } from '@/adapter/sentinel';
 import type { Observation } from '@/adapter/surface-types';
+import { coversHeader } from '@/kernel/derive-reentry';
 import type { PlanDayClock } from '@/kernel/plan';
 import { BOUNDS_REENTRY } from '@/kernel/reentry-policy';
 import type { ListPageWalker } from '@/rim/list-page-walker';
@@ -17,12 +19,16 @@ import * as logger from '@/utils/logger';
 export type FollowingCheckResult =
   | { readonly ok: true; readonly complete: true; readonly count: number; readonly removed: number; readonly added: number }
   | { readonly ok: false; readonly reason: 'read-budget' | 'shape-mismatch' | 'fetch-failed' | 'incomplete'
-      | `sentinel:${string}` | 'stopped'; readonly retryAt?: number };
+      | `sentinel:${string}` | 'stopped'; readonly retryAt?: number;
+      /** Pages Instagram answered before the check ended: a stop or a refused budget after page 1 still asked. */
+      readonly pages: number };
 
 /** The narrow store port the check reads and writes. */
 export interface FollowingFacts {
   /** Who we follow by the graph before the read. */
   activeFollowing(): ReadonlySet<string>;
+  /** The own profile header's following count, the evidence a whole read must cover; null when never read. */
+  expectedFollowing(): number | null;
   /** One row of the list: the account and our edge to it, as it parses. */
   observeRow(obs: Observation): void;
   /** A verified absence: our edge to `pk` ended outside Epo. */
@@ -48,6 +54,7 @@ export function storeFollowingFacts(store: Pick<KnowledgeStore, 'accountsWeFollo
   };
   return {
     activeFollowing: () => store.accountsWeFollow(),
+    expectedFollowing: () => store.growth.latestOwnHeader()?.following ?? null,
     noteOutside: (pk) => store.growth.outsideFollowing.observe(pk),
     completeOutside: (seen, at) => store.growth.completeOutsideFollowing(seen, planDay.window(at).startsAt, at),
     observeRow: (obs) => {
@@ -97,14 +104,22 @@ export async function checkFollowing(d: FollowingCheckDeps, a: { readonly ownPk:
     },
   });
   const retry = walk.retryAt === undefined ? {} : { retryAt: walk.retryAt };
-  if (walk.reason === 'stop-requested') return { ok: false, reason: 'stopped' };
-  if (FAILURES.has(walk.reason)) return { ok: false, reason: walk.reason as 'read-budget', ...retry };
-  if (walk.reason.startsWith('sentinel:')) return { ok: false, reason: walk.reason as `sentinel:${string}` };
+  const pages = walk.pages;
+  if (walk.reason === 'stop-requested') return { ok: false, reason: 'stopped', pages };
+  if (FAILURES.has(walk.reason)) return { ok: false, reason: walk.reason as 'read-budget', ...retry, pages };
+  if (walk.reason.startsWith('sentinel:')) return { ok: false, reason: walk.reason as `sentinel:${string}`, pages };
   // Only a proven whole list with every row read may turn an absence into a verdict.
   if (!walk.complete || walk.quarantined > 0) {
     logger.warn('rim.following-check: the list did not read whole, no verdicts', { reason: walk.reason,
-      pages: walk.pages, quarantined: walk.quarantined });
-    return { ok: false, reason: 'incomplete' };
+      pages, quarantined: walk.quarantined });
+    return { ok: false, reason: 'incomplete', pages };
+  }
+  // Completion is the walk's opinion; the header's count is the evidence (census-authority.ts). An empty or short
+  // list, or no header, ends no edge and resets no outside count.
+  const known = d.facts.expectedFollowing();
+  if (!coversHeader(seen.size, known, walk.quarantined)) {
+    logger.warn('rim.following-check: the list does not cover the own header, no verdicts', { listed: seen.size, known });
+    return { ok: false, reason: 'incomplete', pages };
   }
   const at = d.clock.now();
   let removed = 0;

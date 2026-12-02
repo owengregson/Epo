@@ -8,6 +8,7 @@ import type { InstagramAdapter } from '@/adapter/instagram-adapter';
 import type { Reader } from '@/adapter/reader';
 import type { Sentinel } from '@/adapter/sentinel';
 import type { Engine } from '@/engine/engine';
+import { planDaysSince } from '@/engine/exploration-policy';
 import { FollowbackWatcher } from '@/engine/followback-watcher';
 import { FrontierSweep, type SweepPlanView } from '@/engine/frontier-sweep';
 import type { SweepCadence } from '@/engine/ports';
@@ -71,6 +72,8 @@ function sweepPlan(d: Pick<GraphBuildDeps, 'plan'>, w: FollowbackWiring): { view
         checkPages: v.open?.readsLeft.checkPages ?? BOUNDS_REENTRY.FRONTIER_PAGES_MAX, followingPages: v.plan.reads.following,
         acceptsAllowed: (pending) => v.acceptsAllowed(pending, w.rate.actionsInLastHour()),
         planDayKey: w.plan.dayClock.dayKey(now), planDayStartsAt: v.window.startsAt,
+        // Walked through the day clock's own boundaries, so 23- and 25-hour plan-days count as one each.
+        sincePlanDays: (span) => planDaysSince((t) => w.plan.dayClock.window(t), now, span),
       };
     },
   };

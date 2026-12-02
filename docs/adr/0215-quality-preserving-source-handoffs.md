@@ -93,3 +93,14 @@ reset, live settings, malformed/stale profile scores, blocked candidates,
 immediate planning, bounded preparation, read deferral and the final click
 guard. Private offline replay uses a read-only copy and in-memory queue
 consumption; it is not a live follow test or evidence of conversion quality.
+
+## Amendment 2026-12-01 — the floor is the owner's setting
+
+The anchored floor (the weakest member of the first prepared cohort) is retired at the owner's choice.
+Under the old scorer it sat at about 2.46 of 2.5, so only accounts with about 20 shared followers could be
+followed; rescored under ADR 0216's model the same anchors gave 0.83, which 8% of the sources' profiled
+followers cleared, almost all through shared followers, and sources kept running dry. The floor is now the
+live "lowest score worth following" setting (`bandEdgeScore`, 0.6). Everything else stands: a source is ready
+only with K usable candidates at or above the floor, qualification is latched, the pick and the click guard
+recheck the floor, and the first cohort is still frozen as anchors. The anchors no longer raise the floor and
+no longer demand a reset (`needsReset` stays false).

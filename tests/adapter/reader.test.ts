@@ -455,6 +455,15 @@ describe('SURFACE.listPageScript (direct list pagination)', () => {
     expect(script).toContain('max_id');
     expect(script).toContain('"QVFEabc=="');
   });
+
+  test('the plain form (the end probe, and the probe tool\'s splice target) carries no order and ends at the count', () => {
+    // src/probe/probe-main.ts windowExperiment splices a parameter in after "/following/?count=50'": it must exist.
+    for (const cursor of [null, '1400']) {
+      const script = SURFACE.listPageScript('42', 'following', cursor, true);
+      expect(script).toContain("/following/?count=50'");
+      expect(script).not.toContain('order=');
+    }
+  });
 });
 
 // --- activity feed (news inbox → follow-back events) --------------------------------

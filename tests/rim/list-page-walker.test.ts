@@ -588,6 +588,27 @@ test('the FOLLOWING walk asks for the deterministic order; its end probe asks in
   expect(h.scripts[1]).toContain('max_id');
 });
 
+// 2026-11-13: the fixed-order following request answered `users: []`, `has_more: false`. The plain probe that
+// followed asked offset 0 — the head of the list — so an empty answer or a JSON 400 there would have ended the
+// walk "complete" with no rows. The empty ordered page is no evidence; the probe is never sent.
+test.each([
+  ['an empty plain probe', okEnv(followersBody([], null, false))],
+  ['a JSON 400 plain probe', rejectEnv(400)],
+])('an EMPTY fixed-order following page stops the walk unproven, whatever %s would have said', async (_name, probeEnv) => {
+  const h = harness([okEnv(followersBody([], null, false)), probeEnv]);
+  const reported = jest.spyOn(reader, 'report');
+  const result = await h.walker.walkAll({ ...baseArgs, which: 'following', maxPages: 2 });
+  expect(result).toMatchObject({ complete: false, endConfirmed: false, reason: 'shape-mismatch',
+    stopDetail: 'no-continuation-evidence', pks: [] });
+  expect(result.endEvidence).toBeUndefined();
+  expect(h.scripts).toHaveLength(1); // the plain probe at offset 0 is never asked
+  expect(h.scripts[0]).toContain('order=date_followed_earliest');
+  // The compatibility report names it once: following-list · no-continuation-evidence · (walk).
+  const walkDrift = reported.mock.calls.filter(([s]) => s.path === '(walk)');
+  expect(walkDrift.map(([s]) => [s.endpoint, s.cls])).toEqual([['following-list', 'no-continuation-evidence']]);
+  reported.mockRestore();
+});
+
 test('the FOLLOWERS walk carries no order parameter', async () => {
   const h = harness([okEnv(followersBody(['11'], null, false)), okEnv(followersBody([], null, false))]);
   await h.walker.walkAll({

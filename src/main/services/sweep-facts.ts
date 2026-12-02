@@ -36,7 +36,6 @@ export function sweepFacts(store: KnowledgeStore, ownPk: string, watcher: Follow
       const epo = store.tallySince(anchor.at);
       return latest.following - anchor.following - (epo.follow - epo.unfollow);
     },
-    censusReadFollowingSince: (t) => (store.getPruneCensus()?.at ?? Number.NEGATIVE_INFINITY) >= t,
     activeRequests: () => store.activeRequestPks(),
     endRequest: (pk, at) => store.observeEdge(pk, ownPk, 'requests', false, at),
     tally: (from, to): SweepTally => {

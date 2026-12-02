@@ -1,12 +1,23 @@
+/**
+ * The candidate score (owner's quality model, 2026-12-01): followers and following each peak around 6,000 on a
+ * log scale; following ÷ followers scores full from 1:1 to 2:1; private accounts get an edge; shared followers are
+ * a medium signal (nothing below 2, about 0.95 of the private edge at 5, rising to a flat top at 20). Normalised so
+ * an ideal account scores 1.
+ */
+import fc from 'fast-check';
 import {
+  mutualBonus,
   ratioScore,
   SCORER_DEFAULTS,
   type ScorerConfig,
   scoreCandidate,
+  sizeScore,
 } from '@/engine/scorer';
+import { SETTINGS_POLICY } from '@/kernel/settings-policy';
 import type { AccountState } from '@/store/types';
 
 const cfg: ScorerConfig = SCORER_DEFAULTS;
+const { SIZE_CURVE, RATIO_BAND_SCORE, PRIVATE_EDGE, MUTUAL_CURVE } = SETTINGS_POLICY;
 
 /** Build an AccountState from partial fields with sensible bookkeeping defaults. */
 const acct = (fields: Partial<AccountState>): AccountState => ({
@@ -16,165 +27,172 @@ const acct = (fields: Partial<AccountState>): AccountState => ({
   lastSeenAt: 0,
   ...fields,
 });
+const score = (fields: Partial<AccountState>, c: ScorerConfig = cfg): number => scoreCandidate(acct(fields), c).score;
 
-// --- ratioScore: plateau ------------------------------------------------------
+describe('ratioScore: following ÷ followers, full from 1:1 to 2:1', () => {
+  test('the plateau spans 1.0 to 2.0', () => {
+    for (const r of [1.0, 1.2, 1.5, 1.8, 2.0]) expect(ratioScore(r, cfg)).toBe(1);
+  });
 
-test('full score across the peak plateau', () => {
-  expect(ratioScore(1.0, cfg)).toBe(1);
-  expect(ratioScore(1.1, cfg)).toBe(1);
-  expect(ratioScore(1.2, cfg)).toBe(1);
+  test('the band points score the fixed band value; the hard edges and beyond score 0', () => {
+    expect(ratioScore(cfg.bandLow, cfg)).toBeCloseTo(RATIO_BAND_SCORE);
+    expect(ratioScore(cfg.bandHigh, cfg)).toBeCloseTo(RATIO_BAND_SCORE);
+    for (const r of [cfg.hardLow, cfg.hardHigh, 0.4, 4.5]) expect(ratioScore(r, cfg)).toBe(0);
+  });
+
+  test('rises into the plateau, falls after it, and is continuous', () => {
+    let prev = -1;
+    for (let r = cfg.hardLow; r <= cfg.peakLow + 1e-9; r += 0.01) {
+      expect(ratioScore(r, cfg)).toBeGreaterThanOrEqual(prev - 1e-9);
+      prev = ratioScore(r, cfg);
+    }
+    prev = 2;
+    for (let r = cfg.peakHigh; r <= cfg.hardHigh + 1e-9; r += 0.01) {
+      expect(ratioScore(r, cfg)).toBeLessThanOrEqual(prev + 1e-9);
+      prev = ratioScore(r, cfg);
+    }
+    for (const bp of [cfg.hardLow, cfg.bandLow, cfg.peakLow, cfg.peakHigh, cfg.bandHigh, cfg.hardHigh]) {
+      expect(ratioScore(bp - 1e-6, cfg)).toBeCloseTo(ratioScore(bp + 1e-6, cfg), 4);
+    }
+  });
+
+  test('the band value is its own, not the queue floor', () => {
+    expect(ratioScore(cfg.bandLow, { ...cfg, bandEdgeScore: 0.9 })).toBeCloseTo(RATIO_BAND_SCORE);
+  });
 });
 
-test('band edges score at bandEdgeScore (>0 and <1)', () => {
-  expect(ratioScore(0.9, cfg)).toBeCloseTo(cfg.bandEdgeScore);
-  expect(ratioScore(1.5, cfg)).toBeCloseTo(cfg.bandEdgeScore);
-  expect(ratioScore(0.9, cfg)).toBeGreaterThan(0);
-  expect(ratioScore(0.9, cfg)).toBeLessThan(1);
-  expect(ratioScore(1.5, cfg)).toBeGreaterThan(0);
-  expect(ratioScore(1.5, cfg)).toBeLessThan(1);
+describe('sizeScore: followers and following each peak around 6,000', () => {
+  test('0 at or below the floor, 1 at the peak, the soft value past it, 0 at the far edge', () => {
+    expect(sizeScore(0)).toBe(0);
+    expect(sizeScore(SIZE_CURVE.zeroAt)).toBe(0);
+    expect(sizeScore(SIZE_CURVE.peak)).toBe(1);
+    expect(sizeScore(SIZE_CURVE.softAt)).toBeCloseTo(SIZE_CURVE.softScore);
+    expect(sizeScore(SIZE_CURVE.zeroAbove)).toBe(0);
+    expect(sizeScore(1_000_000)).toBe(0);
+  });
+
+  test('log scale: halfway between the floor and the peak (geometric mean) scores one half', () => {
+    expect(sizeScore(Math.sqrt(SIZE_CURVE.zeroAt * SIZE_CURVE.peak))).toBeCloseTo(0.5, 6);
+  });
+
+  test('law: rises up to the peak, falls after it, stays in [0, 1]', () => {
+    fc.assert(fc.property(fc.integer({ min: 0, max: 200_000 }), fc.integer({ min: 0, max: 200_000 }), (a, b) => {
+      const [lo, hi] = a <= b ? [a, b] : [b, a];
+      const s = sizeScore(lo);
+      if (s < 0 || s > 1) return false;
+      if (hi <= SIZE_CURVE.peak) return sizeScore(hi) >= s;
+      if (lo >= SIZE_CURVE.peak) return sizeScore(hi) <= s;
+      return true;
+    }), { numRuns: 500, seed: 20261201 });
+  });
 });
 
-test('soft edge (r=2.0) is penalized below the band edge', () => {
-  const s = ratioScore(2.0, cfg);
-  expect(s).toBeGreaterThan(0);
-  expect(s).toBeLessThan(cfg.bandEdgeScore);
+describe('mutualBonus: a medium signal', () => {
+  const solid = MUTUAL_CURVE.solidVsPrivate * PRIVATE_EDGE;
+
+  test('nothing below 2 shared followers; something at 2', () => {
+    expect(mutualBonus(undefined, cfg)).toBe(0);
+    expect(mutualBonus(0, cfg)).toBe(0);
+    expect(mutualBonus(1, cfg)).toBe(0);
+    expect(mutualBonus(2, cfg)).toBeGreaterThan(0);
+  });
+
+  test('about 0.95 of the private edge at 5, still rising after, flat from 20', () => {
+    expect(mutualBonus(MUTUAL_CURVE.solid, cfg)).toBeCloseTo(solid, 9);
+    expect(mutualBonus(10, cfg)).toBeGreaterThan(solid);
+    expect(mutualBonus(19, cfg)).toBeLessThan(cfg.mutualWeight);
+    expect(mutualBonus(20, cfg)).toBeCloseTo(cfg.mutualWeight, 9);
+    expect(mutualBonus(500, cfg)).toBeCloseTo(cfg.mutualWeight, 9);
+  });
+
+  test('medium strength: at most more than the private edge, never a whole main signal', () => {
+    expect(cfg.mutualWeight).toBeGreaterThan(PRIVATE_EDGE);
+    expect(cfg.mutualWeight).toBeLessThan(SETTINGS_POLICY.SIGNAL_WEIGHTS.followers);
+  });
+
+  test('law: never decreasing, never past the weight', () => {
+    fc.assert(fc.property(fc.integer({ min: 0, max: 300 }), (m) =>
+      mutualBonus(m + 1, cfg) >= mutualBonus(m, cfg) && mutualBonus(m, cfg) <= cfg.mutualWeight + 1e-12), { numRuns: 300 });
+  });
+
+  test('a cap of 0 turns shared followers off', () => {
+    expect(mutualBonus(50, { ...cfg, mutualCap: 0 })).toBe(0);
+  });
 });
 
-test('hard-excluded ratios score exactly 0', () => {
-  expect(ratioScore(3.1, cfg)).toBe(0);
-  expect(ratioScore(0.4, cfg)).toBe(0);
-  expect(ratioScore(cfg.hardLow, cfg)).toBe(0);
-  expect(ratioScore(cfg.hardHigh, cfg)).toBe(0);
+describe('scoreCandidate: the gates', () => {
+  test('no counts → ineligible with no-counts reason', () => {
+    expect(scoreCandidate(acct({}), cfg)).toEqual({ score: 0, eligible: false, reasons: ['no-counts'] });
+  });
+
+  test.each([
+    ['verified', { followers: 1000, following: 1100, isVerified: true }, 'verified'],
+    ['too small', { followers: 40, following: 44 }, 'too-small'],
+    ['too large', { followers: 25_000, following: 27_000 }, 'too-large'],
+    ['following more than 4× followers', { followers: 1000, following: 5000 }, 'ratio-excluded'],
+    ['followers more than 2× following', { followers: 3000, following: 1400 }, 'ratio-excluded'],
+  ] as const)('%s → ineligible', (_name, fields, reason) => {
+    const r = scoreCandidate(acct(fields), cfg);
+    expect(r).toMatchObject({ eligible: false, score: 0 });
+    expect(r.reasons).toContain(reason);
+  });
+
+  test('explicit ratio field is used when present', () => {
+    const r = scoreCandidate(acct({ ratio: 1.1, followers: 1000, following: 999_999 }), cfg);
+    expect(r.eligible).toBe(true);
+    expect(r.reasons).toContain('peak-ratio');
+  });
 });
 
-test('monotonic increase across [hardLow, peakLow]', () => {
-  let prev = -1;
-  for (let r = cfg.hardLow; r <= cfg.peakLow + 1e-9; r += 0.01) {
-    const s = ratioScore(r, cfg);
-    expect(s).toBeGreaterThanOrEqual(prev - 1e-9);
-    prev = s;
-  }
-  expect(ratioScore(cfg.peakLow, cfg)).toBe(1);
-});
+describe('scoreCandidate: the owner\'s quality model', () => {
+  test('an ideal account scores 1: about 6,000 each way, private, 20+ shared followers', () => {
+    expect(score({ followers: 6000, following: 6000, isPrivate: true, mutuals: 25 })).toBeCloseTo(1, 9);
+  });
 
-test('monotonic decrease across [peakHigh, hardHigh]', () => {
-  let prev = 2;
-  for (let r = cfg.peakHigh; r <= cfg.hardHigh + 1e-9; r += 0.01) {
-    const s = ratioScore(r, cfg);
-    expect(s).toBeLessThanOrEqual(prev + 1e-9);
-    prev = s;
-  }
-  expect(ratioScore(cfg.hardHigh, cfg)).toBe(0);
-});
+  test('every score lies in [0, 1]', () => {
+    fc.assert(fc.property(fc.integer({ min: 0, max: 120_000 }), fc.integer({ min: 0, max: 120_000 }), fc.boolean(),
+      fc.integer({ min: 0, max: 60 }), (followers, following, isPrivate, mutuals) => {
+        const s = score({ followers, following, isPrivate, mutuals });
+        return s >= 0 && s <= 1;
+      }), { numRuns: 500, seed: 20261201 });
+  });
 
-test('curve is continuous at internal breakpoints', () => {
-  const eps = 1e-6;
-  for (const bp of [cfg.hardLow, cfg.bandLow, cfg.peakLow, cfg.peakHigh, cfg.bandHigh, cfg.hardHigh]) {
-    expect(ratioScore(bp - eps, cfg)).toBeCloseTo(ratioScore(bp + eps, cfg), 4);
-  }
-});
+  test('size counts: the same ratio scores higher with a few thousand followers than with a few hundred', () => {
+    const small = score({ followers: 200, following: 220, isPrivate: true });
+    const mid = score({ followers: 2000, following: 2200, isPrivate: true });
+    const peak = score({ followers: 6000, following: 6600, isPrivate: true });
+    expect(mid).toBeGreaterThan(small);
+    expect(peak).toBeGreaterThan(mid);
+  });
 
-// --- scoreCandidate -----------------------------------------------------------
+  test('following 1× to 2× the followers scores the same on the ratio; outside it scores less', () => {
+    const at1 = score({ followers: 3000, following: 3000 });
+    const at2 = score({ followers: 3000, following: 6000 }); // following is nearer its own peak too
+    expect(at2).toBeGreaterThanOrEqual(at1);
+    const fewerFollowing = score({ followers: 3000, following: 2400 }); // 0.8: below the plateau
+    expect(fewerFollowing).toBeLessThan(at1);
+  });
 
-test('no counts → ineligible with no-counts reason', () => {
-  const r = scoreCandidate(acct({}), cfg);
-  expect(r).toEqual({ score: 0, eligible: false, reasons: ['no-counts'] });
-});
+  test('private accounts outrank identical public ones by exactly the edge', () => {
+    const base = { followers: 1000, following: 1300 };
+    const max = 3 + cfg.privateBoost + cfg.mutualWeight;
+    expect(score({ ...base, isPrivate: true }) - score({ ...base, isPrivate: false })).toBeCloseTo(cfg.privateBoost / max, 9);
+  });
 
-test('verified account → ineligible', () => {
-  const r = scoreCandidate(acct({ followers: 1000, following: 1100, isVerified: true }), cfg);
-  expect(r.eligible).toBe(false);
-  expect(r.score).toBe(0);
-  expect(r.reasons).toContain('verified');
-});
+  test('turning "prefer private" off makes private and public score alike', () => {
+    const off = { ...cfg, privateBoost: 0 };
+    expect(score({ followers: 1000, following: 1300, isPrivate: true }, off))
+      .toBeCloseTo(score({ followers: 1000, following: 1300, isPrivate: false }, off), 9);
+  });
 
-test('too-small account → ineligible', () => {
-  const r = scoreCandidate(acct({ followers: 40, following: 44 }), cfg);
-  expect(r.eligible).toBe(false);
-  expect(r.score).toBe(0);
-});
+  test('shared followers no longer decide alone: a small account with 20 mutuals stays below a strong one with none', () => {
+    const smallWithMutuals = score({ followers: 250, following: 300, isPrivate: true, mutuals: 25 });
+    const strongWithout = score({ followers: 4000, following: 5000, isPrivate: true });
+    expect(strongWithout).toBeGreaterThan(smallWithMutuals);
+  });
 
-test('too-large account → ineligible', () => {
-  const r = scoreCandidate(acct({ followers: 25000, following: 27000 }), cfg);
-  expect(r.eligible).toBe(false);
-  expect(r.score).toBe(0);
-});
-
-test('ratio far outside hard bounds → ineligible', () => {
-  const r = scoreCandidate(acct({ followers: 1000, following: 5000 }), cfg); // r = 5.0
-  expect(r.eligible).toBe(false);
-  expect(r.score).toBe(0);
-});
-
-test('in-band peak account is eligible and scores full pre-boost', () => {
-  const r = scoreCandidate(acct({ followers: 1000, following: 1100 }), cfg); // r = 1.1
-  expect(r.eligible).toBe(true);
-  expect(r.score).toBe(1);
-  expect(r.reasons).toContain('peak-ratio');
-});
-
-test('private in-band account outscores an identical public one', () => {
-  const base = { followers: 1000, following: 950 }; // r = 0.95, sub-peak
-  const pub = scoreCandidate(acct({ ...base, isPrivate: false }), cfg);
-  const priv = scoreCandidate(acct({ ...base, isPrivate: true }), cfg);
-  expect(pub.eligible).toBe(true);
-  expect(priv.eligible).toBe(true);
-  expect(priv.score).toBeGreaterThan(pub.score);
-  expect(priv.reasons).toContain('private-boost');
-  expect(pub.reasons).not.toContain('private-boost');
-});
-
-test('private boost is capped at 1 (clamp01)', () => {
-  const r = scoreCandidate(acct({ followers: 1000, following: 1100, isPrivate: true }), cfg);
-  expect(r.score).toBe(1);
-});
-
-// --- mutual-follower bonus ----------------------------------------------------
-
-test('mutuals outrank everything: capped-mutual account beats any zero-mutual account', () => {
-  const zeroMutualBest = scoreCandidate(
-    acct({ followers: 1000, following: 1100, isPrivate: true }), // peak ratio + private → base 1
-    cfg,
-  );
-  const cappedMutuals = scoreCandidate(
-    acct({ followers: 1000, following: 1450, mutuals: cfg.mutualCap }), // soft-edge ratio, 20 mutuals
-    cfg,
-  );
-  expect(cappedMutuals.score).toBeGreaterThan(zeroMutualBest.score);
-  expect(cappedMutuals.reasons).toContain('mutuals');
-  expect(zeroMutualBest.reasons).not.toContain('mutuals');
-});
-
-test('mutual bonus saturates at mutualCap: 20 and 200 mutuals score identically', () => {
-  const base = { followers: 1000, following: 1100 };
-  const at20 = scoreCandidate(acct({ ...base, mutuals: 20 }), cfg);
-  const at200 = scoreCandidate(acct({ ...base, mutuals: 200 }), cfg);
-  expect(at200.score).toBe(at20.score);
-  expect(at20.score).toBeCloseTo(1 + cfg.mutualWeight);
-});
-
-test('mutual bonus is concave: the first mutuals matter most, monotonic up to the cap', () => {
-  const base = { followers: 1000, following: 1100 };
-  const m0 = scoreCandidate(acct({ ...base, mutuals: 0 }), cfg).score;
-  const m1 = scoreCandidate(acct({ ...base, mutuals: 1 }), cfg).score;
-  const m5 = scoreCandidate(acct({ ...base, mutuals: 5 }), cfg).score;
-  const m19 = scoreCandidate(acct({ ...base, mutuals: 19 }), cfg).score;
-  const m20 = scoreCandidate(acct({ ...base, mutuals: 20 }), cfg).score;
-  expect(m1).toBeGreaterThan(m0);
-  expect(m5).toBeGreaterThan(m1);
-  expect(m20).toBeGreaterThan(m19);
-  // Concavity: the jump 0→1 exceeds the jump 19→20.
-  expect(m1 - m0).toBeGreaterThan(m20 - m19);
-});
-
-test('unknown mutuals is neutral (no bonus, no penalty beyond the base)', () => {
-  const withUnknown = scoreCandidate(acct({ followers: 1000, following: 1100 }), cfg);
-  expect(withUnknown.score).toBe(1);
-  expect(withUnknown.reasons).not.toContain('mutuals');
-});
-
-test('explicit ratio field is used when present', () => {
-  const r = scoreCandidate(acct({ ratio: 1.1, followers: 1000, following: 999999 }), cfg);
-  expect(r.eligible).toBe(true);
-  expect(r.reasons).toContain('peak-ratio');
+  test('a 200-follower account that follows fewer falls below the default floor; a 2,000 one clears it', () => {
+    expect(score({ followers: 200, following: 130, isPrivate: true, mutuals: 3 })).toBeLessThan(cfg.bandEdgeScore);
+    expect(score({ followers: 2000, following: 2500, isPrivate: true, mutuals: 10 })).toBeGreaterThan(cfg.bandEdgeScore);
+  });
 });

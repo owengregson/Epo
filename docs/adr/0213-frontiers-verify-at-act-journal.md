@@ -33,9 +33,10 @@ commit (a crash re-reads at most one step's span):
   frontier are narrowed by list position only when the order self-check says newest-first. A head walk
   never removes an edge, and a walk that read no page sets no frontier.
 - **G** the following check: the ordered whole-list response plus the plain end probe, in session mode
-  only, at most once per plan-day, when the following residual is non-zero. Only a verified-complete
-  read yields verdicts: a managed record the owner unfollowed becomes `external`; new follows are
-  outside follows. Until G runs, the People lanes mark outside changes "not yet verified".
+  only, at most once per `FOLLOWING_SPACING_PLAN_DAYS` plan-days (amended 2026-11-30, below), when the
+  following residual is non-zero. Only a verified-complete read that covers the own header yields
+  verdicts: a managed record the owner unfollowed becomes `external`; new follows are outside follows.
+  Until G runs, the People lanes mark outside changes "not yet verified".
 - **J** the journal (`effect_intents`) and **T** the managed timers, store-only: `advanceTimers` runs at
   graph build and on every tick.
 
@@ -92,3 +93,37 @@ The drawer shares the Reader's observed-response memo with every other consumer.
 visits retain their `catch-up` or `check` debit use. The dialog fallback shares the graph's activity
 clock, and boot landing/identity confirmation record their ends there so the first catch-up read
 waits from the completed landing. No additional pre-reveal navigation is introduced.
+
+## Amendment 2026-11-30 — the following check is spaced, backs off, and must cover the header
+
+On 2026-11-13 the ordered following request began answering a well-formed empty page. Step G had been
+downloading the whole list about once a plan-day (the residual is almost never zero); daily downloads also
+came before the ordered form's soft wall of 2026-09-20. Whether they caused either wall is unconfirmed.
+The changes below make G rarer and safer; none changes what a successful G proves:
+
+- **Spacing.** A whole read — G's own or a complete census's — holds the next G for
+  `BOUNDS_REENTRY.FOLLOWING_SPACING_PLAN_DAYS` (3) plan-days, today included, counted through the plan's
+  day clock (`sincePlanDays` → `planDaysSince`). The census no longer only suppresses G on its own plan-day.
+- **Back-off.** A failed G records `followingAttempt {failedAt, failures, reason}` in `reopen_state`; the
+  next G waits `followingBackoffPlanDays(failures)` plan-days (3, 6, then the weekly cycle, 7). Before
+  this, a failure persisted nothing and G was re-asked at the first sweep of every plan session. Only a
+  refused read budget or the owner's stop **before Instagram answered a page** (`pages === 0`) records
+  nothing; the same ends after page 1 — the whole list already downloaded — count as failures. A whole read
+  newer than the failure lifts the hold; G's own success clears the record, and a census restarts the
+  streak. `following.checkedAt` stays the last success, so the residual anchor and the "not yet verified"
+  marker are unchanged.
+- **Evidence.** An empty whole-list page is no evidence: the walk stops `no-continuation-evidence`
+  without the plain probe (which would ask offset 0, the head of the list). G, like the census, turns
+  absence into verdicts only when the list covers the own header's following count at the census absence
+  share (`coversHeader`, `POLICY.CENSUS_ABSENCE_COVERAGE`); an unknown header refuses, and G waits for a
+  header fresher than the check spacing (`no-header`) so the comparison is never against a stale count.
+  Before this, an empty ordered page whose probe answered empty (or a JSON 400) would have ended the walk
+  "complete" with zero rows and ended every following edge and managed record.
+
+Not changed: the residual's definition (a tolerance was proposed and deferred; spacing bounds the cost),
+the census's own cadence, and the prune census's whole-list form, which shares the ordered request.
+
+Known limits: an account whose following list is really empty can no longer complete a following walk
+(an empty ordered page is indistinguishable from the refusal); a list persistently more than 2% short
+of its header (ghosts, hidden accounts) makes G refuse every time, one whole-list read (two requests) per back-off; and on the
+plan-day the quiet minute changes, `planDayStartBefore` can count one plan-day short, shortening one hold.

@@ -24,6 +24,25 @@ export function orderAgreementRequired(): number {
   return POLICY.CENSUS_ABSENCE_COVERAGE;
 }
 
+/**
+ * Whether a list of `listed` accounts may turn ABSENCE into verdicts against the header's `known`: no row
+ * unreadable, a header known, and the census coverage bar met (0.98). Completion is the walk's opinion; this is
+ * the evidence — for the prune census and the following check alike.
+ */
+export function coversHeader(listed: number, known: number | null | undefined, quarantined: number): boolean {
+  return quarantined === 0 && typeof known === 'number' && listed >= known * POLICY.CENSUS_ABSENCE_COVERAGE;
+}
+
+/**
+ * Plan-days the next full following read waits after `failures` failed ones in a row: the spacing, doubled per
+ * further failure, capped at the weekly cycle (3, 6, 7, 7 …). A failed read never waits less than a whole one.
+ */
+export function followingBackoffPlanDays(failures: number): number {
+  const n = Math.max(1, Math.floor(failures) || 1);
+  const spacing = BOUNDS_REENTRY.FOLLOWING_SPACING_PLAN_DAYS;
+  return Math.min(spacing * 2 ** (n - 1), Math.max(spacing, WEEKLY_CYCLE));
+}
+
 /** The fewest pairs at which one disagreement still clears the bar: ⌈1 / (1 − agreement)⌉ (50). */
 export function minOrderPairs(): number {
   return Math.ceil(1 / (1 - orderAgreementRequired()));

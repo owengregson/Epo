@@ -27,16 +27,20 @@ function listWalker(pks: readonly string[], end: Partial<WalkResult> = {}) {
   };
 }
 
-function setup(): KnowledgeStore {
+/** Epo follows a (managed); the owner followed b and c (and any `stock`) outside Epo earlier. */
+function setup(stock: readonly string[] = []): KnowledgeStore {
   const store = openTestStore(':memory:');
   store.setOwnPk('ME');
-  // Epo follows a (managed); the owner followed b and c outside Epo earlier.
-  for (const pk of ['a', 'b', 'c']) store.observeEdge('ME', pk, 'follows', true, NOW - 100);
+  for (const pk of ['a', 'b', 'c', ...stock]) store.observeEdge('ME', pk, 'follows', true, NOW - 100);
   store.upsertFollowRecord(rec({ accountPk: 'a', state: 'pending_followback', followedAt: NOW - 100 }));
   store.upsertFollowRecord(rec({ accountPk: 'm', state: 'pending_followback', followedAt: NOW - 50 }));
-  store.growth.completeOutsideFollowing(new Set(['a', 'b', 'c']), calendarPlanDayClock().window(NOW).startsAt, NOW - 100);
+  store.growth.completeOutsideFollowing(new Set(['a', 'b', 'c', ...stock]), calendarPlanDayClock().window(NOW).startsAt, NOW - 100);
   return store;
 }
+
+/** The own header just before the read: the count a whole read must cover before any absence is a verdict. */
+const header = (store: KnowledgeStore, following: number): void =>
+  store.growth.noteOwnHeader({ at: NOW - 1, followers: 10, following });
 
 const run = (store: KnowledgeStore, walker: ReturnType<typeof listWalker>, signal = new AbortController().signal) =>
   checkFollowing({ walker, facts: storeFollowingFacts(store, 'ME', calendarPlanDayClock()), clock: { now: () => NOW },
@@ -45,6 +49,7 @@ const run = (store: KnowledgeStore, walker: ReturnType<typeof listWalker>, signa
 test('a whole read names outside follows and outside unfollows; managed records the owner unfollowed become external', async () => {
   const store = setup();
   // The owner unfollowed a (Epo's) and c, and followed d; m is Epo's follow whose edge the read confirms.
+  header(store, 3);
   const walker = listWalker(['b', 'd', 'm']);
   const res = await run(store, walker);
   expect(res).toEqual({ ok: true, complete: true, count: 3, removed: 2, added: 1 });
@@ -60,7 +65,7 @@ test('a whole read names outside follows and outside unfollows; managed records 
 test('a read that did not prove the whole list writes its rows but no absence', async () => {
   const store = setup();
   const res = await run(store, listWalker(['b', 'd'], { complete: false, reason: 'max-pages' }));
-  expect(res).toEqual({ ok: false, reason: 'incomplete' });
+  expect(res).toEqual({ ok: false, reason: 'incomplete', pages: 2 });
   expect(store.getEdge('ME', 'a', 'follows')?.status).toBe('active');
   expect(store.getEdge('ME', 'd', 'follows')?.status).toBe('active');
   store.close();
@@ -68,31 +73,73 @@ test('a read that did not prove the whole list writes its rows but no absence', 
 
 test('quarantined rows refuse every verdict', async () => {
   const store = setup();
-  expect(await run(store, listWalker(['b'], { quarantined: 1 }))).toEqual({ ok: false, reason: 'incomplete' });
+  expect(await run(store, listWalker(['b'], { quarantined: 1 }))).toEqual({ ok: false, reason: 'incomplete', pages: 2 });
   expect(store.getEdge('ME', 'a', 'follows')?.status).toBe('active');
   store.close();
+});
+
+describe('a "complete" read must cover the own header before any absence is a verdict', () => {
+  // Completion is the walk's opinion; the header's own count is the evidence (census-authority.ts). A walk that
+  // "proved" an empty or short list must never end the follows the graph holds, nor reset the outside count.
+  test.each([
+    ['the empty ordered page whose probe answered nothing (2026-11-13)', [], 'probe'],
+    ['the empty ordered page whose probe was refused past the limit', [], 'probe-rejected'],
+    ['a short page whose probe answered nothing', ['b', 'm'], 'probe'],
+  ] as const)('%s writes its rows and no absence', async (_name, pks, endEvidence) => {
+    const store = setup();
+    store.growth.noteOwnHeader({ at: NOW - 1, followers: 10, following: 3_500 });
+    const outsideBefore = store.growth.outsideSince(calendarPlanDayClock().window(NOW).startsAt);
+    expect(await run(store, listWalker([...pks], { endEvidence }))).toEqual({ ok: false, reason: 'incomplete', pages: 2 });
+    for (const pk of ['a', 'b', 'c']) expect(store.getEdge('ME', pk, 'follows')?.status).toBe('active');
+    expect(store.getFollowRecord('a')?.state).toBe('pending_followback');
+    expect(store.getFollowRecord('m')?.state).toBe('pending_followback');
+    expect(store.growth.outsideSince(calendarPlanDayClock().window(NOW).startsAt)).toBe(outsideBefore);
+    store.close();
+  });
+
+  test('an unknown own header refuses every absence', async () => {
+    const store = setup(); // no header was ever read
+    expect(await run(store, listWalker(['b']))).toEqual({ ok: false, reason: 'incomplete', pages: 2 });
+    expect(store.getEdge('ME', 'a', 'follows')?.status).toBe('active');
+    expect(store.getFollowRecord('a')?.state).toBe('pending_followback');
+    store.close();
+  });
+
+  test('a read covering the census share of the header is a verdict; one row fewer is not', async () => {
+    const store = setup();
+    // 98 of 100 covers the census share (0.98); 97 does not.
+    const stock = Array.from({ length: 97 }, (_, i) => `s${i}`);
+    store.growth.noteOwnHeader({ at: NOW - 1, followers: 10, following: 100 });
+    expect(await run(store, listWalker(stock))).toEqual({ ok: false, reason: 'incomplete', pages: 2 });
+    expect(store.getEdge('ME', 'a', 'follows')?.status).toBe('active');
+    expect(await run(store, listWalker([...stock, 'b']))).toMatchObject({ ok: true, count: 98, removed: 2 });
+    expect(store.getEdge('ME', 'a', 'follows')?.status).toBe('removed');
+    store.close();
+  });
 });
 
 test('a refused read budget and a stop are typed', async () => {
   const store = setup();
   expect(await run(store, listWalker([], { complete: false, reason: 'read-budget', retryAt: 9 })))
-    .toEqual({ ok: false, reason: 'read-budget', retryAt: 9 });
+    .toEqual({ ok: false, reason: 'read-budget', retryAt: 9, pages: 2 });
   expect(await run(store, listWalker([], { complete: false, reason: 'stop-requested' })))
-    .toEqual({ ok: false, reason: 'stopped' });
+    .toEqual({ ok: false, reason: 'stopped', pages: 2 });
   store.close();
 });
 
 
 test('exact additions replace estimates, survive partial reads, and repeated checks never double-charge (law)', async () => {
+  // The header runs 9 past the exact additions; a stock of 400 keeps the list within the census share of it.
+  const stock = Array.from({ length: 400 }, (_, i) => `stock${i}`);
   await fc.assert(fc.asyncProperty(fc.integer({ min: 1, max: 12 }), fc.integer({ min: 1, max: 6 }), async (n, repeats) => {
-    const store = setup();
+    const store = setup(stock);
     const day = calendarPlanDayClock().window(NOW);
     const additions = Array.from({ length: n }, (_, i) => `outside${i}`);
-    store.growth.noteOwnHeader({ at: day.startsAt + 1, followers: 10, following: 3 });
-    store.growth.noteOwnHeader({ at: NOW - 1, followers: 10, following: 3 + n + 9 });
+    store.growth.noteOwnHeader({ at: day.startsAt + 1, followers: 10, following: 3 + stock.length });
+    store.growth.noteOwnHeader({ at: NOW - 1, followers: 10, following: 3 + stock.length + n + 9 });
     await run(store, listWalker(additions, { complete: false, reason: 'max-pages' }));
     expect(store.growth.outsideSince(day.startsAt)).toBe(n + 9);
-    const whole = ['a', 'b', 'c', 'm', ...additions];
+    const whole = ['a', 'b', 'c', 'm', ...stock, ...additions];
     expect(await run(store, listWalker(whole))).toMatchObject({ added: n });
     for (let i = 0; i < repeats; i++) {
       expect(await run(store, listWalker(whole))).toMatchObject({ added: 0 });
@@ -133,6 +180,7 @@ test('landed manual and engine follows without managed records are never charged
   const i = store.beginEffectIntent({ accountPk: 'intent', username: 'intent', action: 'follow', channel: 'manual', at: NOW - 2 });
   store.markEffectDispatched(i.id, NOW - 2);
   store.settleEffectIntent(i.id, { result: 'ok', at: NOW - 1, ledger: 'none' });
+  header(store, 7);
   expect(await run(store, listWalker(['a', 'b', 'c', 'manual', 'private', 'intent', 'outside']))).toMatchObject({ added: 1 });
   expect(store.growth.outsideSince(calendarPlanDayClock().window(NOW).startsAt)).toBe(1);
   store.close();
@@ -142,6 +190,7 @@ test('a verified removal ends the exemption of an older Epo follow before an out
   const store = setup();
   store.recordAction('old', 'follow', 'ok', NOW - 200);
   store.observeEdge('ME', 'old', 'follows', false, NOW - 100);
+  header(store, 4);
   expect(await run(store, listWalker(['a', 'b', 'c', 'old']))).toMatchObject({ added: 1 });
   store.close();
 });

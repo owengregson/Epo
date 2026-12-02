@@ -49,6 +49,14 @@ const ROWS: Row[] = [
     newRows: 5, state: at('offset', true), form: 'paged', want: { act: 'stop', reason: 'shape-mismatch', detail: 'end-claim-false' } },
   { name: 'a whole-list probe page with new rows stops', continuation: next('50'),
     newRows: 5, state: at('none', true), form: 'whole-list', want: { act: 'stop', reason: 'shape-mismatch', detail: 'end-claim-false' } },
+  // 2026-11-13: the fixed-order following request answered a well-formed EMPTY page. Probing the plain form at
+  // offset 0 asks the head of the list, so an empty or refused probe there would have "confirmed" an empty list.
+  { name: 'an EMPTY whole-list page is no evidence: it stops and is never probed', continuation: FLAGS_FALSE,
+    newRows: 0, state: at('none'), form: 'whole-list', want: { act: 'stop', reason: 'shape-mismatch', detail: 'no-continuation-evidence' } },
+  { name: 'an empty whole-list page that still names a cursor stops all the same', continuation: next('50'),
+    newRows: 0, state: at('none'), form: 'whole-list', want: { act: 'stop', reason: 'shape-mismatch', detail: 'no-continuation-evidence' } },
+  { name: 'an empty whole-list page beside a veto key stops all the same', continuation: VETOED,
+    newRows: 0, state: at('none'), form: 'whole-list', want: { act: 'stop', reason: 'shape-mismatch', detail: 'no-continuation-evidence' } },
 ];
 
 describe('decideStep: the decision table', () => {
@@ -104,6 +112,19 @@ describe('L-WALK', () => {
       const d = decide(c);
       if (d.act !== 'probe') return true;
       return !c.state.probing && (c.form === 'whole-list' || c.state.lastForm !== 'opaque') && d.cursor === probe(c.rows);
+    }), RUNS);
+  });
+
+  test('an empty whole-list page outside a probe never probes and never completes: it stops', () => {
+    fc.assert(fc.property(caseArb, (c) => c.form !== 'whole-list' || c.state.probing || c.newRows > 0
+      || decide(c).act === 'stop'), RUNS);
+  });
+
+  test('a whole-list walk completes only on a probe that followed a page with rows', () => {
+    // A whole-list probe is asked only after a page with rows, so its `rowsFetched` offset is past real rows.
+    fc.assert(fc.property(caseArb, (c) => {
+      const d = decide(c);
+      return c.form !== 'whole-list' || c.state.probing || d.act !== 'probe' || c.newRows > 0;
     }), RUNS);
   });
 

@@ -497,19 +497,19 @@
   "focus": {
    "likely": {
     "hardLow": 0.5,
-    "bandLow": 0.9,
+    "bandLow": 0.75,
     "peakLow": 1,
-    "peakHigh": 1.2,
-    "bandHigh": 1.5,
-    "hardHigh": 3
+    "peakHigh": 2,
+    "bandHigh": 3,
+    "hardHigh": 4
    },
    "wide": {
-    "hardLow": 0.3378000387017586,
-    "bandLow": 0.8157713572863274,
+    "hardLow": 0.29730177875068026,
+    "bandLow": 0.5461782431707388,
     "peakLow": 1,
-    "peakHigh": 1.2,
-    "bandHigh": 1.7552604894905368,
-    "hardHigh": 4.964626379470309
+    "peakHigh": 2,
+    "bandHigh": 4.369425945365911,
+    "hardHigh": 6.727171322029715
    }
   },
   "boostHours": {
@@ -1066,19 +1066,19 @@
    "step": 0.01,
    "value": {
     "hardLow": 0.5,
-    "bandLow": 0.9,
+    "bandLow": 0.75,
     "peakLow": 1,
-    "peakHigh": 1.2,
-    "bandHigh": 1.5,
-    "hardHigh": 3
+    "peakHigh": 2,
+    "bandHigh": 3,
+    "hardHigh": 4
    },
    "recommended": {
     "hardLow": 0.5,
-    "bandLow": 0.9,
+    "bandLow": 0.75,
     "peakLow": 1,
-    "peakHigh": 1.2,
-    "bandHigh": 1.5,
-    "hardHigh": 3
+    "peakHigh": 2,
+    "bandHigh": 3,
+    "hardHigh": 4
    },
    "override": null,
    "bounds": {
@@ -1104,8 +1104,8 @@
    "kind": "number",
    "unit": "share",
    "step": 0.01,
-   "value": 0.15,
-   "recommended": 0.15,
+   "value": 0.5,
+   "recommended": 0.5,
    "override": null,
    "bounds": {
     "kind": "number",
@@ -1130,13 +1130,13 @@
    "kind": "number",
    "unit": "factor",
    "step": 0.01,
-   "value": 1.5,
-   "recommended": 1.5,
+   "value": 0.75,
+   "recommended": 0.75,
    "override": null,
    "bounds": {
     "kind": "number",
     "min": 0,
-    "max": 5
+    "max": 1
    },
    "risk": "neutral",
    "applies": "now",

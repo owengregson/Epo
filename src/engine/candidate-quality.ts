@@ -1,4 +1,7 @@
-/** A prepared cohort establishes the quality bar; dwindling queues never lower it. */
+/**
+ * A prepared cohort marks that sources are ready; the quality bar is the owner's "lowest score worth following"
+ * setting (2026-12-01, ADR 0216), so a strong first cohort never raises it and dwindling queues never lower it.
+ */
 
 import { EXPLORATION_POLICY } from '../kernel/exploration-policy';
 import type { KnowledgeStore } from '../store/knowledge-store';
@@ -37,10 +40,13 @@ export interface QualityEvaluation {
 }
 type ScoredRecord = FollowRecord & { score: number };
 
+/**
+ * The floor once a cohort is prepared: the live "lowest score worth following" setting. Anchored to the first
+ * cohort's weakest member it sat near the top of the scale (≈ 0.83, 8% of audiences), so shared followers decided
+ * and sources ran dry; the ranking still takes the best first. The anchors no longer demand a reset.
+ */
 export function anchoredQuality(state: CandidateQualitySnapshot | null, cfg: ScorerConfig): Pick<CandidateQualityView, 'floor' | 'needsReset'> {
-  const scores = state?.anchors.map((a) => scoreCandidate(a, cfg)) ?? [];
-  const needsReset = state !== null && (scores.length === 0 || scores.some((s) => !s.eligible));
-  return { needsReset, floor: state === null || needsReset ? null : Math.max(cfg.bandEdgeScore, Math.min(...scores.map((s) => s.score))) };
+  return { needsReset: false, floor: state === null ? null : cfg.bandEdgeScore };
 }
 
 /** Only executable, freshly scoreable records can prove that a source is prepared. */

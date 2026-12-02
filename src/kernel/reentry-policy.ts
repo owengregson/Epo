@@ -12,4 +12,6 @@ export const BOUNDS_REENTRY = {
   FRONTIER_PAGES_MAX: 5,
   /** The ordered following form answers the whole list in one response; one plain probe proves its end. */
   FOLLOWING_WALK_PAGES: 2,
+  /** Plan-days between full following reads, each a whole-list download; daily ones came before both walls (cause unconfirmed). */
+  FOLLOWING_SPACING_PLAN_DAYS: 3,
 } as const;

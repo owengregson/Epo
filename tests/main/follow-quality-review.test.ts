@@ -1,6 +1,7 @@
 import { ActionDeferredError } from '@/adapter/errors';
 import { FollowbackWatcher } from '@/engine/followback-watcher';
 import { UNCONFIGURED_PROTECTION } from '@/engine/protection-port';
+import { scoreCandidate } from '@/engine/scorer';
 import { SourceFrontier } from '@/engine/source-frontier';
 import { ReadBudget } from '@/governors/read-budget';
 import { createMutationPolicy } from '@/main/services/mutation-policy';
@@ -18,17 +19,20 @@ let following: number;
 let floor: number;
 let visit: jest.Mock<Promise<ProfileVisit>, [string]>;
 let validateFollow: jest.Mock<boolean, [FollowRecord]>;
+/** The fresh score of the reviewed 5,000-follower profile at `following`, under the live settings. */
+const SCORE = (following: number): number => scoreCandidate({ followers: 5000, following, isPrivate: false,
+  isVerified: false }, toScorerConfig(effectiveFromV1(settings))).score;
 
 beforeEach(() => {
   settings = { ...DEFAULT_SETTINGS, dryRun: false };
   rig = sessionPlanRig(settings);
-  following = 550;
-  floor = 0.9;
+  following = 5500;
+  floor = (SCORE(5500) + SCORE(4500)) / 2;
   validateFollow = jest.fn((record) => (record.score ?? 0) >= floor);
   rig.store.upsertFollowRecord({ accountPk: 'a', targetPk: 'seed', state: 'queued', retryCount: 0, score: 2.5 });
   visit = jest.fn(async (username): Promise<ProfileVisit> => {
     const obs = { accountPk: 'a', observedAt: rig.clock.now(), source: 'profile' as const,
-      fields: { username, followers: 500, following, isPrivate: false, isVerified: false } };
+      fields: { username, followers: 5000, following, isPrivate: false, isVerified: false } };
     rig.store.observe(obs);
     return { ok: true, tier: 'canonical', partial: false, obs,
       viewer: { following: false, requested: false, followsUs: false } };
@@ -46,10 +50,10 @@ const policy = () => createMutationPolicy({
 });
 
 test('a fresh eligible score below the cohort floor stays positive and queued without dispatch', async () => {
-  following = 450;
+  following = 4500;
   await expect(policy().prepareProfile('alice', 'a', 'follow')).rejects.toMatchObject({ reason: 'source-quality' });
-  expect(validateFollow).toHaveBeenCalledWith(expect.objectContaining({ score: 0.6 }));
-  expect(rig.store.getFollowRecord('a')).toMatchObject({ state: 'queued', score: 0.6, retryCount: 0 });
+  expect(validateFollow).toHaveBeenCalledWith(expect.objectContaining({ score: SCORE(4500) }));
+  expect(rig.store.getFollowRecord('a')).toMatchObject({ state: 'queued', score: SCORE(4500), retryCount: 0 });
   expect(rig.store.getActionDelayDeadline()).toBeNull();
   expect(rig.store.actionCountSince(0)).toBe(0);
   expect(visit).toHaveBeenCalledTimes(1);
@@ -58,9 +62,9 @@ test('a fresh eligible score below the cohort floor stays positive and queued wi
 test('quality changes after review are checked before the first dispatch deadline is armed', async () => {
   const p = policy();
   await p.prepareProfile('alice', 'a', 'follow');
-  floor = 1.1;
+  floor = SCORE(5500) + 0.1;
   await expect(p.beforeMutation()).rejects.toMatchObject({ reason: 'source-quality' });
-  expect(rig.store.getFollowRecord('a')).toMatchObject({ state: 'queued', score: 1 });
+  expect(rig.store.getFollowRecord('a')).toMatchObject({ state: 'queued', score: SCORE(5500) });
   expect(rig.store.getActionDelayDeadline()).toBeNull();
   expect(visit).toHaveBeenCalledTimes(1);
 });
@@ -71,9 +75,9 @@ test('the same action guard rechecks quality for later presses without another v
   await p.beforeMutation();
   const deadline = rig.store.getActionDelayDeadline();
   expect(deadline).toBeGreaterThan(rig.clock.now());
-  floor = 1.1;
+  floor = SCORE(5500) + 0.1;
   expect(guard).toThrow(ActionDeferredError);
-  expect(rig.store.getFollowRecord('a')).toMatchObject({ state: 'queued', score: 1 });
+  expect(rig.store.getFollowRecord('a')).toMatchObject({ state: 'queued', score: SCORE(5500) });
   expect(rig.store.getActionDelayDeadline()).toBe(deadline);
   expect(visit).toHaveBeenCalledTimes(1);
 });
@@ -81,7 +85,7 @@ test('the same action guard rechecks quality for later presses without another v
 test('a settings edit between review and dispatch still enforces hard eligibility', async () => {
   const p = policy();
   await p.prepareProfile('alice', 'a', 'follow');
-  settings = { ...settings, minFollowers: 1_000 };
+  settings = { ...settings, minFollowers: 10_000 };
   await expect(p.beforeMutation()).rejects.toThrow('no longer eligible');
   expect(rig.store.getFollowRecord('a')).toMatchObject({ state: 'queued', score: 0 });
   expect(rig.store.getActionDelayDeadline()).toBeNull();
@@ -109,22 +113,24 @@ test('quality checks cannot replace the existing fresh-count evidence requiremen
   expect(rig.store.getFollowRecord('a')?.score).toBe(2.5);
 });
 
-test('the real durable cohort rejects a fresh downgrade without lowering its anchored expectation', async () => {
+test('the real durable cohort rejects a fresh profile that fell below the floor, and the floor stays the setting', async () => {
   rig.store.addTarget({ accountPk: 'seed', source: 'seed', status: 'active', chainIndex: 0 });
   for (const pk of ['a', 'b']) {
     rig.store.observe({ accountPk: pk, source: 'profile', observedAt: rig.clock.now() - 1,
-      fields: { username: pk, followers: 500, following: 550, isPrivate: false, isVerified: false } });
+      fields: { username: pk, followers: 5000, following: 5500, isPrivate: false, isVerified: false } });
     rig.store.upsertFollowRecord({ accountPk: pk, targetPk: 'seed', state: 'queued', retryCount: 0, score: 1 });
   }
   const frontier = new SourceFrontier({ store: rig.store, clock: rig.clock, quality: {
     scorer: () => toScorerConfig(effectiveFromV1(settings)), readyCount: () => 2, capacity: () => 10,
   } });
   frontier.refreshQuality();
-  expect(frontier.qualityView()).toMatchObject({ floor: 1, qualifiedSources: ['seed'] });
+  const floor = toScorerConfig(effectiveFromV1(settings)).bandEdgeScore;
+  expect(frontier.qualityView()).toMatchObject({ floor, qualifiedSources: ['seed'] });
   validateFollow.mockImplementation((record) => frontier.allowsFollow(record));
-  following = 450;
+  following = 3500; // following ÷ followers 0.7: still eligible, below the floor
+  expect(SCORE(3500)).toBeLessThan(floor);
   await expect(policy().prepareProfile('alice', 'a', 'follow')).rejects.toMatchObject({ reason: 'source-quality' });
-  expect(rig.store.getFollowRecord('a')).toMatchObject({ score: 0.6, state: 'queued' });
-  expect(frontier.qualityView().floor).toBe(1);
+  expect(rig.store.getFollowRecord('a')).toMatchObject({ score: SCORE(3500), state: 'queued' });
+  expect(frontier.qualityView().floor).toBe(floor);
   expect(rig.store.getActionDelayDeadline()).toBeNull();
 });

@@ -182,8 +182,8 @@ async function dialogRequests(tab: InstagramTab, ownUsername: string): Promise<v
 async function windowExperiment(tab: InstagramTab, ownPk: string): Promise<void> {
   const param = process.env.EPO_PROBE_PARAM ?? '';
   const page = async (extra: string, maxId: number | null): Promise<Record<string, unknown> | null> => {
-    // The PRODUCTION page request, with the one extra parameter spliced in.
-    const script = SURFACE.listPageScript(ownPk, 'following', maxId === null ? null : String(maxId));
+    // The production PLAIN-form request (no fixed order, so the splice target exists), one parameter spliced in.
+    const script = SURFACE.listPageScript(ownPk, 'following', maxId === null ? null : String(maxId), true);
     const res = await fetchJson(tab, script.replace("/following/?count=50'", `/following/?count=50${extra}'`));
     await sleep(1500 + cryptoUniform() * 1500);
     return res.ok ? (res.json as Record<string, unknown>) : null;

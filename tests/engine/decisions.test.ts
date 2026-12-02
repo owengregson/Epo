@@ -10,7 +10,7 @@ import {
   queuedCountFor,
   unenrichedUsernames,
 } from '@/engine/decisions';
-import { planDayStartBefore, weeklyCycleSince } from '@/engine/exploration-policy';
+import { planDayStartBefore, planDaysSince, weeklyCycleSince } from '@/engine/exploration-policy';
 import type { AccountState, FollowRecord, FollowState } from '@/store/types';
 
 const rec = (over: Partial<FollowRecord> & { accountPk: string }): FollowRecord => ({
@@ -109,6 +109,28 @@ describe('the weekly cycle of plan-days (spec §5.16)', () => {
   test('steps back through the plan-day boundary, never a calendar day of its own', () => {
     expect(planDayStartBefore(windowOf, now, 0)).toBe(Date.parse('2026-11-12T03:00:00Z'));
     expect(planDayStartBefore(windowOf, now, 2)).toBe(Date.parse('2026-11-10T03:00:00Z'));
+  });
+
+  test('planDaysSince(span): the start of the last `span` plan-days, today included', () => {
+    expect(planDaysSince(windowOf, now, 1)).toBe(Date.parse('2026-11-12T03:00:00Z'));
+    expect(planDaysSince(windowOf, now, 3)).toBe(Date.parse('2026-11-10T03:00:00Z'));
+    // Just before the boundary, today is still the 11th's plan-day.
+    expect(planDaysSince(windowOf, Date.parse('2026-11-12T02:59:00Z'), 3)).toBe(Date.parse('2026-11-09T03:00:00Z'));
+  });
+
+  test('planDaysSince counts plan-days, not 24-hour spans: a 23-hour and a 25-hour day count as one each', () => {
+    // Days start at local midnight in a zone that springs forward on the 10th (23 h) and falls back on the 11th (25 h).
+    const H = 3_600_000;
+    const starts = [Date.parse('2026-11-09T00:00:00Z'), Date.parse('2026-11-10T00:00:00Z'), Date.parse('2026-11-10T23:00:00Z'),
+      Date.parse('2026-11-12T00:00:00Z'), Date.parse('2026-11-13T00:00:00Z')];
+    const shifted = (t: number) => {
+      const i = starts.filter((s) => s <= t).length - 1;
+      return { key: String(i), startsAt: starts[i], endsAt: starts[i + 1] ?? starts[i] + 24 * H, quietMinute: 0 };
+    };
+    const at = Date.parse('2026-11-12T10:00:00Z');
+    expect(planDaysSince(shifted, at, 1)).toBe(starts[3]);
+    expect(planDaysSince(shifted, at, 2)).toBe(starts[2]); // the 25-hour day
+    expect(planDaysSince(shifted, at, 3)).toBe(starts[1]); // the 23-hour day: still one plan-day
   });
 
   test('a fact stays fresh through today and the six plan-days before it', () => {

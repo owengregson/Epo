@@ -5,7 +5,7 @@
  */
 
 import { CENSUS_POLICY } from '../kernel/census-policy';
-import { POLICY } from '../kernel/policy';
+import { coversHeader } from '../kernel/derive-reentry';
 import type { CensusAuthority } from '../store/repos/census';
 
 /** Our own profile header, as one verified refresh read it. */
@@ -33,9 +33,6 @@ export function coverageVerdict(scraped: number, known: number | null, quarantin
   return { ok: true, ghosts };
 }
 
-const proven = (listed: number, known: number | null | undefined, quarantined: number): boolean =>
-  quarantined === 0 && typeof known === 'number' && listed >= known * POLICY.CENSUS_ABSENCE_COVERAGE;
-
 /**
  * A "complete" walk can still miss rows (a following walk once listed 2,928 of 3,329 and declared
  * 361 follows gone): each side must cover its own header count, and a side with unreadable rows
@@ -48,7 +45,7 @@ export function censusAuthority(
   quarantined: { following: number; followers: number } = { following: 0, followers: 0 },
 ): Exclude<CensusAuthority, boolean> {
   return {
-    following: proven(listedFollowing, header?.following, quarantined.following),
-    followers: proven(listedFollowers, header?.followers, quarantined.followers),
+    following: coversHeader(listedFollowing, header?.following, quarantined.following),
+    followers: coversHeader(listedFollowers, header?.followers, quarantined.followers),
   };
 }

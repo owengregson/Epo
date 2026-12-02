@@ -53,8 +53,12 @@ export interface MigrationBasis {
   readonly privateEdge: number;
   /** The highest refill threshold that still has an effect. */
   readonly refillMax: number;
-  /** Historical recommendations used only when translating v1 settings. */
-  readonly historical: { readonly cleanupPerDay: number; readonly censusEveryDays: number; readonly checksEveryHours: number };
+  /**
+   * Historical recommendations used only when translating v1 settings: a v1 value equal to the v1 default
+   * (`ratioCurve`, `privateEdge`) was never customised and migrates to today's recommendation, not an override.
+   */
+  readonly historical: { readonly cleanupPerDay: number; readonly censusEveryDays: number; readonly checksEveryHours: number;
+    readonly ratioCurve: RatioCurve; readonly privateEdge: number };
 }
 
 /** The kernel's ordinal pattern for an intent. */
@@ -88,6 +92,7 @@ export function migrationBasis(math: PlanMath): MigrationBasis {
     likelyCurve: RATIO_CURVE,
     privateEdge: PRIVATE_EDGE,
     refillMax: EXPLORATION_POLICY.queuedPerSource,
-    historical: { cleanupPerDay: V1_MIGRATION.pruneDailyLimit, censusEveryDays: V1_MIGRATION.pruneScheduleDays, checksEveryHours: V1_MIGRATION.followbackSweepHours },
+    historical: { cleanupPerDay: V1_MIGRATION.pruneDailyLimit, censusEveryDays: V1_MIGRATION.pruneScheduleDays,
+      checksEveryHours: V1_MIGRATION.followbackSweepHours, ratioCurve: V1_MIGRATION.ratioCurve, privateEdge: V1_MIGRATION.privateEdge },
   };
 }

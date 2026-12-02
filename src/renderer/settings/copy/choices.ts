@@ -92,7 +92,7 @@ export const AUDIENCE_COPY = {
   custom: 'Set in Advanced.',
   review: 'Review',
   private: 'Give private accounts a small edge',
-  preferHint: 'Epo favours accounts that follow about as many people as follow them, and private accounts. They follow back most often.',
+  preferHint: 'Epo favours accounts with a few thousand followers that follow as many to twice as many people as follow them, private accounts, and accounts you share followers with.',
   requests: 'Follow requests',
   accept: 'Accept follow requests automatically',
   acceptHelp: 'Each accepted request counts toward your daily and hourly limits.',

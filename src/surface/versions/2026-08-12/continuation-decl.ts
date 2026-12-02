@@ -1,6 +1,7 @@
 /**
  * The friendships lists' continuation keys — capture 2026-08-12. The explained page keys are
- * corpus-derived: every captured page carries only declared or explained root keys (spec §10.4).
+ * corpus-derived: every captured page carries only declared or explained root keys (spec §10.4) —
+ * except the last two, seen live on both lists since 2026-11-04 (`OBSERVED_NOVEL_KEYS`).
  */
 
 import type { ContinuationDecl } from '@/surface/read/continuation';
@@ -15,7 +16,8 @@ export const CONTINUATION: ContinuationDecl = {
   offsetCursor: /^\d{1,9}$/,
   /** The rows container and the page keys every captured page carries that say nothing about paging. */
   explainedPageKeys: ['users', 'page_size', 'status', 'should_limit_list_of_followers', 'use_clickable_see_more',
-    'show_spam_follow_request_tab', 'follow_ranking_token', 'groups', 'more_groups_available', 'friend_requests'],
+    'show_spam_follow_request_tab', 'follow_ranking_token', 'groups', 'more_groups_available', 'friend_requests',
+    'should_limit_list_of_followings', 'hidden_following_account_count'],
   cursorName: /cursor|max_id|next_page|after|page_token/i,
   moreFlagName: /more|next/i,
   /** FOLLOWING is read in its fixed order, which answers the whole list and ignores `max_id`. */

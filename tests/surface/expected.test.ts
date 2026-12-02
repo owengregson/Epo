@@ -9,7 +9,9 @@ import { missingPaths } from '@/surface/read/normalize';
 import { readBody } from '@/surface/read/read';
 import type { EndpointKind } from '@/surface/schema/endpoints';
 import { CONTAINERS } from '@/surface/versions/2026-08-12/containers';
-import { CORPUS_NOVEL_KEYS, EMPTY_BIO, EXPECTED_KEYS, NOVELTY_BASELINE } from '@/surface/versions/2026-08-12/expected';
+import {
+  CORPUS_NOVEL_KEYS, EMPTY_BIO, EXPECTED_KEYS, NOVELTY_BASELINE, OBSERVED_NOVEL_KEYS,
+} from '@/surface/versions/2026-08-12/expected';
 import { bodyOf, CORPORA, hasCorpusAt, manifestOf } from './corpus';
 
 const bodies = [...CORPORA].filter(hasCorpusAt).flatMap((id) => manifestOf(id).bodies.map((b) => ({ id, b, body: bodyOf(id, b.file) })));
@@ -44,6 +46,13 @@ describe('NOVELTY_BASELINE is pinned to the manifests', () => {
   test('CORPUS_NOVEL_KEYS is exactly the union of the manifests\' novel keys', () => {
     const pinned = Object.fromEntries(Object.entries(CORPUS_NOVEL_KEYS).map(([k, v]) => [k, [...(v ?? [])].sort()]));
     expect(pinned).toEqual(Object.fromEntries([...union].map(([k, v]) => [k, [...v].sort()])));
+  });
+
+  test('keys observed live and in no corpus yet are in both list baselines, and leave the list once a corpus has them', () => {
+    const observed = OBSERVED_NOVEL_KEYS['followers-list'] ?? [];
+    expect(observed).toEqual(['hidden_following_account_count', 'should_limit_list_of_followings']);
+    for (const kind of ['followers-list', 'following-list'] as const) expect(NOVELTY_BASELINE[kind]).toEqual(expect.arrayContaining(observed));
+    for (const [kind, keys] of union) for (const k of OBSERVED_NOVEL_KEYS[kind] ?? []) expect(keys.has(k)).toBe(false);
   });
 
   test('the baseline holds every novel key and expected path; the following list shares the followers page', () => {

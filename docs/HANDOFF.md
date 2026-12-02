@@ -1,5 +1,22 @@
 # Peanut v3 — Overnight Build Handoff
 
+> **2026-11-30 (following list: hazard fixed, full read slowed; cause still unconfirmed) —** On branch
+> `fix/following-list-ordered-form`. The fixed-order following request has answered an empty page since
+> 2026-11-13; asked once more on 2026-12-01 (one request, owner logged in) it was still empty, and
+> `order=date_followed_latest` (one request, the new `following-head` phase) was empty too: neither a
+> whole-list form nor a newest-first head exists on this endpoint now. An empty ordered page
+> no longer probes offset 0, and the following check, like the census, writes absence only when the list
+> covers the own header (it could have ended every following edge and managed record). Step G now waits
+> `FOLLOWING_SPACING_PLAN_DAYS` (3) plan-days after a whole read and backs off 3/6/7 plan-days after a failed
+> one, durably (ADR 0213 amendment); it used to re-ask at every plan session. The two new list page keys are
+> explained. The installed 2026-11-04 build has none of this: do not press Start in it. Diagnosis, evidence
+> and the newest-first head-read answer:
+> [handoff note](superpowers/plans/2026-11-13-following-list-ordered-form-handoff.md). On Windows the
+> checkout needs `core.autocrlf=false` (the gates expect LF), and 20 suites fail on Windows-only path,
+> `fsync` and temp-dir assumptions before and after this change; `npm test`'s POSIX env prefix needs a POSIX
+> shell; and `npm run boundaries` is a silent no-op there (its `import.meta.url === 'file://' + argv[1]`
+> check never matches a Windows path) — call `runBoundaries()` directly (0 errors / 55 warnings, unchanged).
+
 > **2026-11-04 (one planned follow verified; rebuilt app installed) —** Current source `ad6726b`
 > passes the full gate: **443 suites / 4,558 tests**, one suite/five tests skipped, boundaries
 > **0 errors / 55 warnings**. Slow child resources no longer block use of a ready main document

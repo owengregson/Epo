@@ -1,7 +1,8 @@
 /**
  * The list walk's decision table (spec §10.4), pure: what the walk does after one parsed page.
  * An end is complete only on a verified probe or, in an opaque cursor space, on the server's own
- * false flags with no veto — never on a second synthesized offset.
+ * false flags with no veto — never on a second synthesized offset. An empty whole-list page is no
+ * evidence (2026-11-13): its probe would ask offset 0, the head, so it is never sent.
  */
 
 import type { Continuation } from '@/surface/schema/projection';
@@ -45,7 +46,9 @@ export function decideStep(
     // New rows past a claimed end: follow the server's own cursor, or stop — never guess again.
     return form === 'paged' && c.kind === 'next' ? { act: 'continue', cursor: c.cursor, form: c.form } : stop('end-claim-false');
   }
-  if (form === 'whole-list') return { act: 'probe', cursor: probeCursor(rowsFetched), plainForm: true };
+  if (form === 'whole-list') {
+    return page.newRows === 0 ? stop('no-continuation-evidence') : { act: 'probe', cursor: probeCursor(rowsFetched), plainForm: true };
+  }
   if (c.kind === 'next') return { act: 'continue', cursor: c.cursor, form: c.form };
   if (state.lastForm !== 'opaque') return { act: 'probe', cursor: probeCursor(rowsFetched), plainForm: false };
   // An offset probe cannot verify an opaque space: the server's false flags decide, unless vetoed.

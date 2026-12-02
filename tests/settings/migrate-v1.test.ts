@@ -30,7 +30,8 @@ const BASIS: MigrationBasis = {
   likelyCurve: { hardLow: 0.5, bandLow: 0.9, peakLow: 1.0, peakHigh: 1.2, bandHigh: 1.5, hardHigh: 3.0 },
   privateEdge: 0.15,
   refillMax: 10,
-  historical: { cleanupPerDay: 50, censusEveryDays: 7, checksEveryHours: 1 },
+  historical: { cleanupPerDay: 50, censusEveryDays: 7, checksEveryHours: 1,
+    ratioCurve: { hardLow: 0.5, bandLow: 0.9, peakLow: 1.0, peakHigh: 1.2, bandHigh: 1.5, hardHigh: 3.0 }, privateEdge: 0.15 },
 };
 const migrate = (file: unknown, opts: Partial<{ mtimeMs: number | null; pk: string | null }> = {}): MigrationOutcome =>
   migrateV1(typeof file === 'string' ? file : JSON.stringify(file),

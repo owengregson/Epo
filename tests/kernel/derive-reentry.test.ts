@@ -5,8 +5,8 @@
 import fc from 'fast-check';
 import { driftConfirmThreshold } from '@/kernel/derive';
 import {
-  frontierRun, headPageAllowance, headWalkPages, measuredRowsPerPage, minOrderPairs, orderAgreementRequired, orderVerdict,
-  WEEKLY_CYCLE,
+  coversHeader, followingBackoffPlanDays, frontierRun, headPageAllowance, headWalkPages, measuredRowsPerPage, minOrderPairs,
+  orderAgreementRequired, orderVerdict, WEEKLY_CYCLE,
 } from '@/kernel/derive-reentry';
 import { EMPIRICAL } from '@/kernel/fundamentals';
 import { POLICY } from '@/kernel/policy';
@@ -19,7 +19,51 @@ test('WEEKLY_CYCLE is the period of the weekly activity shape', () => {
 
 test('the reentry bounds are the spec values', () => {
   // FOLLOWING_WALK_PAGES is spec §9.2's SURFACE.followingWalkPages: the ordered response plus one plain probe.
-  expect(BOUNDS_REENTRY).toEqual({ MIN_ROWS_PER_PAGE: 10, FRONTIER_PAGES_MAX: 5, FOLLOWING_WALK_PAGES: 2 });
+  // FOLLOWING_SPACING_PLAN_DAYS: the owner-offered spacing between full following reads (2026-11-13 handoff).
+  expect(BOUNDS_REENTRY).toEqual({ MIN_ROWS_PER_PAGE: 10, FRONTIER_PAGES_MAX: 5, FOLLOWING_WALK_PAGES: 2,
+    FOLLOWING_SPACING_PLAN_DAYS: 3 });
+});
+
+describe('followingBackoffPlanDays: the wait after failed following checks', () => {
+  const N = BOUNDS_REENTRY.FOLLOWING_SPACING_PLAN_DAYS;
+
+  test('the spacing, doubling per failure, capped at the weekly cycle: 3, 6, 7, 7', () => {
+    expect([1, 2, 3, 4, 9, 1_000].map(followingBackoffPlanDays)).toEqual([3, 6, 7, 7, 7, 7]);
+  });
+
+  test('a count of zero or below, or a fraction, reads as the first failure', () => {
+    expect(followingBackoffPlanDays(0)).toBe(N);
+    expect(followingBackoffPlanDays(-3)).toBe(N);
+    expect(followingBackoffPlanDays(Number.NaN)).toBe(N);
+    expect(followingBackoffPlanDays(1.7)).toBe(N);
+  });
+
+  test('law: a whole number of plan-days, never below the spacing, never past the cap, never shrinking', () => {
+    fc.assert(fc.property(fc.integer({ min: -5, max: 200 }), (k) => {
+      const d = followingBackoffPlanDays(k);
+      return Number.isInteger(d) && d >= N && d <= Math.max(N, WEEKLY_CYCLE) && followingBackoffPlanDays(k + 1) >= d;
+    }), { numRuns: 300, seed: 20261130 });
+  });
+});
+
+describe('coversHeader: when absence in a list is a verdict', () => {
+  test('the 2026-11-13 shapes prove nothing: an empty or short list against a large header, or no header', () => {
+    expect(coversHeader(0, 3_500, 0)).toBe(false);
+    expect(coversHeader(50, 3_500, 0)).toBe(false);
+    expect(coversHeader(3_499, null, 0)).toBe(false);
+    expect(coversHeader(3_499, undefined, 0)).toBe(false);
+  });
+
+  test('a whole read one short of a large header is a verdict; unreadable rows never are', () => {
+    expect(coversHeader(3_499, 3_500, 0)).toBe(true);
+    expect(coversHeader(3_499, 3_500, 1)).toBe(false);
+  });
+
+  test('law: a verdict exactly when the list meets the census share of a known header and every row read', () => {
+    fc.assert(fc.property(fc.nat({ max: 5_000 }), fc.option(fc.nat({ max: 5_000 })), fc.nat({ max: 3 }), (listed, known, q) =>
+      coversHeader(listed, known, q) === (q === 0 && known !== null && listed >= known * POLICY.CENSUS_ABSENCE_COVERAGE)),
+    { numRuns: 500, seed: 20261130 });
+  });
 });
 
 describe('the head walk and the frontier (spec §9.5)', () => {

@@ -3,7 +3,8 @@
  * exist only after the header and the drawer wrote their facts. `stale` is the one threshold.
  */
 
-import { type HeadNeed, headWalkPages } from '../kernel/derive-reentry';
+import { followingBackoffPlanDays, type HeadNeed, headWalkPages } from '../kernel/derive-reentry';
+import { BOUNDS_REENTRY } from '../kernel/reentry-policy';
 import type { ReopenState, SweepMode } from '../store/repos/reopen-state';
 
 export type { SweepMode };
@@ -30,11 +31,13 @@ export interface StepInputs {
   readonly followingResidual: number;
   /** This sweep's drawer pass left a gap (the only reason a check-mode sweep walks the head). */
   readonly feedGapThisSweep: boolean;
-  /** The current plan-day's start and key: the following check and the requests verification run once per plan-day. */
+  /** The current plan-day's start and key: the requests verification runs once per plan-day. */
   readonly planDayStartsAt: number;
   readonly planDayKey: string;
-  /** A census read the following list in this plan-day already. */
-  readonly censusReadFollowingToday: boolean;
+  /** When the last complete census ended (it reads the following list whole too); null before one. */
+  readonly censusAt: number | null;
+  /** The instant the last `span` plan-days began, today included (1: today's start), through the plan's day clock. */
+  sincePlanDays(span: number): number;
   /** The requests panel's inputs: auto-accept, the accepts the plan allows now, open request edges. */
   readonly autoAccept: boolean;
   readonly acceptsAllowed: number;
@@ -68,6 +71,41 @@ function headNeeded(i: StepInputs): boolean {
   return gains || i.feedGapThisSweep || (i.state?.feed?.gap ?? null) !== null || (i.state?.head ?? null) === null;
 }
 
+/**
+ * Whether the full following read is held (2026-11-13): a whole read — the check's or a census's — holds the next for
+ * the spacing in plan-days, and failed checks since hold it for the back-off. A stamp later than the clock allows
+ * holds nothing, as in `stale`.
+ */
+export function followingHeld(i: StepInputs): boolean {
+  const valid = (t: number | null | undefined): number => (t == null || t > i.now + i.clockToleranceMs ? Number.NEGATIVE_INFINITY : t);
+  const read = Math.max(valid(i.state?.following?.checkedAt), valid(i.censusAt));
+  if (read >= i.sincePlanDays(BOUNDS_REENTRY.FOLLOWING_SPACING_PLAN_DAYS)) return true;
+  const attempt = i.state?.followingAttempt ?? null;
+  if (attempt === null || read > valid(attempt.failedAt)) return false;
+  return valid(attempt.failedAt) >= i.sincePlanDays(followingBackoffPlanDays(attempt.failures));
+}
+
+/** A following check's outcome as the state transition reads it (`FollowingCheckResult`, structurally). */
+export type FollowingOutcome = { readonly ok: true; readonly count: number; readonly added: number }
+  | { readonly ok: false; readonly reason: string; readonly pages: number };
+
+/** Ends that may have asked nothing: a refused read budget, or the owner's stop — unasked only before page 1. */
+const MAYBE_UNASKED: ReadonlySet<string> = new Set(['read-budget', 'stopped']);
+
+/**
+ * The reopen state after a following check: a whole read stamps the frontier and clears the back-off. A failure that
+ * asked (any other reason, or a page already answered) keeps the last success (the residual's anchor) and counts
+ * itself, its streak restarting after a newer whole read (`censusAt`); a budget refusal or stop before page 1 changes
+ * nothing.
+ */
+export function afterFollowing(s: ReopenState, res: FollowingOutcome, now: number, censusAt: number | null): ReopenState {
+  if (res.ok) return { ...s, following: { checkedAt: now, count: res.count, complete: true, added: res.added }, followingAttempt: null };
+  if (MAYBE_UNASKED.has(res.reason) && res.pages === 0) return s;
+  const prior = s.followingAttempt ?? null;
+  const streak = prior !== null && prior.failedAt >= (censusAt ?? Number.NEGATIVE_INFINITY) ? prior.failures : 0;
+  return { ...s, followingAttempt: { failedAt: now, failures: streak + 1, reason: res.reason } };
+}
+
 /** Decide one step from the facts the earlier steps wrote. */
 export function decideStep(id: SweepStepId, i: StepInputs): StepDecision {
   const isStale = (t: number | null): boolean => stale(t, i.now, i.checkSpacingMs, i.clockToleranceMs);
@@ -92,8 +130,9 @@ export function decideStep(id: SweepStepId, i: StepInputs): StepDecision {
     case 'following': {
       if (i.mode !== 'session') return skip(id, 'mode');
       if (i.light) return skip(id, 'boost');
-      const checkedToday = (i.state?.following?.checkedAt ?? Number.NEGATIVE_INFINITY) >= i.planDayStartsAt;
-      if (checkedToday || i.censusReadFollowingToday) return skip(id, 'fresh');
+      if (followingHeld(i)) return skip(id, 'fresh');
+      // The read's coverage is judged against the header: a stale one (the visit failed) could pass a short list.
+      if (isStale(i.lastHeaderAt)) return skip(id, 'no-header');
       if (i.followingResidual === 0) return skip(id, 'not-needed');
       return i.budget.followingPages > 0 ? { id, run: true } : skip(id, 'no-budget');
     }
