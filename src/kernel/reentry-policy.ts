@@ -10,8 +10,10 @@ export const BOUNDS_REENTRY = {
   MIN_ROWS_PER_PAGE: 10,
   /** About a week of gains at measured page sizes; a longer gap stops with `gap` and waits for the census. */
   FRONTIER_PAGES_MAX: 5,
-  /** The ordered following form answers the whole list in one response; one plain probe proves its end. */
+  /** Following pages the plan books each day; the monthly sweep draws the rest from the shared page total. */
   FOLLOWING_WALK_PAGES: 2,
-  /** Plan-days between full following reads, each a whole-list download; daily ones came before both walls (cause unconfirmed). */
-  FOLLOWING_SPACING_PLAN_DAYS: 3,
+  /** Plan-days between full following sweeps: the owner's monthly re-sync (whole-list downloads preceded both walls). */
+  FOLLOWING_SPACING_PLAN_DAYS: 30,
+  /** Plan-days before a failed sweep is asked again, doubling per failure up to the spacing. */
+  FOLLOWING_RETRY_PLAN_DAYS: 3,
 } as const;

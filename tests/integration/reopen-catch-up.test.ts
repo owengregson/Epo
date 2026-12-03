@@ -71,7 +71,7 @@ function rig(o: { at: number; plan?: Partial<SweepPlanView> }) {
     head: async (a) => { const r = await walkFollowersHead({ walker: head, facts: storeHeadFacts(store, 'ME'), clock, sentinel }, a);
       reads.headPages += r.pages; return r; },
     following: async (a) => { reads.followingReads += 1;
-      return checkFollowing({ walker: following, facts: storeFollowingFacts(store, 'ME', calendarPlanDayClock()), clock, sentinel }, a); },
+      return checkFollowing({ walker: following, facts: storeFollowingFacts(store, 'ME'), clock, sentinel }, a); },
     facts, autoAccept: () => true });
   const header = (followers: number, followingCount: number, at = clock.now()) =>
     store.observe({ accountPk: 'ME', observedAt: at, source: 'profile', fields: { username: 'me', followers, following: followingCount } });
@@ -163,14 +163,14 @@ describe('reopen I1–I12 (spec §20.3)', () => {
     expect(res.summary?.requestsWaiting).toEqual({ count: 5, atLeast: true });
   });
 
-  test('I7 + the following check: a manual unfollow and an outside follow after a week away are identified exactly', async () => {
+  test('I7 + the following sweep: outside follows after a week away are named; an outside unfollow waits for the click', async () => {
     const r = rig({ at: T0 });
     await settled(r);
     for (const pk of ['m1', 'm2']) {
       r.store.observeEdge('ME', pk, 'follows', true, T0 - 9 * DAY);
       r.store.upsertFollowRecord({ accountPk: pk, targetPk: null, state: 'pending_followback', followedAt: T0 - 9 * DAY, retryCount: 0 });
     }
-    // The other 78 of the header's 80: a whole read must list what the header counts before any absence counts.
+    // The other 78 of the header's 80.
     const stock = Array.from({ length: 78 }, (_, i) => `s${i}`);
     for (const pk of stock) r.store.observeEdge('ME', pk, 'follows', true, T0 - 9 * DAY);
     r.store.growth.completeOutsideFollowing(new Set(['m1', 'm2', ...stock]), calendarPlanDayClock().window(T0).startsAt, T0);
@@ -182,20 +182,21 @@ describe('reopen I1–I12 (spec §20.3)', () => {
     r.script.following = [['m1', 'x1', 'x2', ...stock]];
     const res = await r.sweep().run('session', new AbortController().signal);
     expect(r.reads.followingReads).toBe(1);
-    expect(r.store.getFollowRecord('m2')?.state).toBe('external');
+    // The sweep proves no absence (the list is re-ranked): m2 keeps its record until its own click-time read.
+    expect(r.store.getFollowRecord('m2')?.state).toBe('pending_followback');
     expect(r.store.getFollowRecord('m1')?.state).toBe('pending_followback');
     expect(r.store.getEdge('ME', 'x1', 'follows')?.status).toBe('active');
-    expect(res.summary?.following.outsideEpo).toBe(1); // two followed, one unfollowed
-    expect(r.store.reopen.get()?.following).toMatchObject({ count: 81, complete: true });
+    expect(res.summary?.following.outsideEpo).toBe(2); // two followed; the unfollow is not named by a sweep
+    expect(r.store.reopen.get()?.following).toMatchObject({ count: 81, complete: false });
     expect(unverified()).toBe(0); // the People lanes drop the marker
-    // Never at launch, never under Boost, at most once per three plan-days (ADR 0213, 2026-11-30).
+    // Never at launch, never under Boost, at most once a month (ADR 0213, amended 2026-12-01).
     await r.sweep().run('session', new AbortController().signal);
     await r.sweep(true).run('session', new AbortController().signal);
     await r.sweep().run('launch', new AbortController().signal);
     expect(r.reads.followingReads).toBe(1);
   });
 
-  test('the 2026-11-13 shape end to end: a "complete" empty following list ends nothing and is not re-asked for days', async () => {
+  test('the 2026-11-13 shape end to end: an empty following sweep ends nothing and is not asked again for a month', async () => {
     const r = rig({ at: T0 });
     await settled(r);
     const stock = Array.from({ length: 80 }, (_, i) => `s${i}`);
@@ -203,13 +204,13 @@ describe('reopen I1–I12 (spec §20.3)', () => {
     r.store.upsertFollowRecord({ accountPk: 's0', targetPk: null, state: 'pending_followback', followedAt: T0 - 9 * DAY, retryCount: 0 });
     r.clock.advance(7 * DAY);
     r.header(100, 81);
-    r.script.following = [[]]; // a walk that "proved" an empty list: the old walker's worst case after an empty ordered page
+    r.script.following = [[]]; // an empty list read to its end: the old worst case after an empty ordered page
     await r.sweep().run('session', new AbortController().signal);
     expect(r.reads.followingReads).toBe(1);
     for (const pk of stock) expect(r.store.getEdge('ME', pk, 'follows')?.status).toBe('active');
     expect(r.store.getFollowRecord('s0')?.state).toBe('pending_followback');
-    expect(r.store.reopen.get()?.followingAttempt).toMatchObject({ failures: 1, reason: 'incomplete' });
-    // The next plan sessions on the next two plan-days ask nothing; it used to be re-asked at every one.
+    expect(r.store.reopen.get()?.following).toMatchObject({ count: 0, complete: false });
+    // The next plan sessions ask nothing; the fixed-order check used to be re-asked at every one.
     for (const _day of [1, 2]) {
       r.clock.advance(DAY);
       r.header(100, 81);

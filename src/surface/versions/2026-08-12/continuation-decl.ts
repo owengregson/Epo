@@ -20,6 +20,9 @@ export const CONTINUATION: ContinuationDecl = {
     'should_limit_list_of_followings', 'hidden_following_account_count'],
   cursorName: /cursor|max_id|next_page|after|page_token/i,
   moreFlagName: /more|next/i,
-  /** FOLLOWING is read in its fixed order, which answers the whole list and ignores `max_id`. */
-  composedForm: { followers: 'paged', following: 'whole-list' },
+  /**
+   * FOLLOWING is a sweep (2026-12-01): its fixed order answers an empty page and the web has no sort, so the plain
+   * re-ranked pages are read by offset to the server's end, which is never proof. `whole-list` restores the order.
+   */
+  composedForm: { followers: 'paged', following: 'sweep' },
 };

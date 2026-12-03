@@ -1,5 +1,17 @@
 # Peanut v3 — Overnight Build Handoff
 
+> **2026-12-02 (following list is a monthly sweep; pruning unpaused; full-width stage bar) —** On branch
+> `fix/following-list-ordered-form`. The web client has no sort on the following list, and both sorted
+> requests answer empty, so step G no longer reads the list whole. It sweeps the plain, re-ranked pages to
+> the server's end once every 30 plan-days (a failure retries after 3, doubling to 30). It writes every row
+> as it parses and never removes: unfollows are still verified at the click. The prune census's following
+> side is the sweep plus the graph's own follows, never authoritative, so a manual scan refreshes it before
+> a manual prune. Following-list walk verdicts no longer pause pruning or exploration. Details: ADR 0213,
+> amendment 2026-12-02. The stage selector now spans the stage bar edge to edge. Gates on Windows:
+> typecheck, lint, gen checks, boundaries (0 / 55), page check and dev build pass; jest matches the
+> Windows baseline (20 suites / 51 tests, no new failures). `npm run livetest` was not run.
+> Still: do not press Start in the installed 2026-11-04 build.
+
 > **2026-11-30 (following list: hazard fixed, full read slowed; cause still unconfirmed) —** On branch
 > `fix/following-list-ordered-form`. The fixed-order following request has answered an empty page since
 > 2026-11-13; asked once more on 2026-12-01 (one request, owner logged in) it was still empty, and

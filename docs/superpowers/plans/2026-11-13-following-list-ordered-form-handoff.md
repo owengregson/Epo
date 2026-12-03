@@ -1,8 +1,9 @@
 # Following list: the fixed-order read answers empty — handoff (2026-11-13)
 
-Status (2026-12-01): **hazard fixed, cadence slowed; the ordered form still answers empty after 18
-days and is treated as retired** — see "2026-12-01" below. A replacement is not designed yet. Branch:
-`fix/following-list-ordered-form`.
+Status (2026-12-02): **replaced.** The ordered form still answered empty after 18 days and is treated as
+retired. The following list is now a monthly sweep of plain pages that never removes, and the prune
+census takes its following side from the sweep plus the graph, with no absence authority (ADR 0213,
+amendment 2026-12-02). Pruning is no longer paused. Branch: `fix/following-list-ordered-form`.
 
 This repository is public: this note carries no account names, ids or captured bodies.
 
@@ -205,7 +206,9 @@ it is re-ranked per request. Nothing more was asked.
 4. Next, passive (composes nothing): `EPO_PROBE=traffic` while the owner opens their following list in
    Instagram's own web UI and, if it offers a sort ("Date followed"), picks it. That shows whether
    Instagram's own client still sorts the list and with which request, without Epo asking anything.
-5. Then design the replacement for the whole-list read (G and the prune census's following side). Until
-   then pruning stays paused, and a build of this branch asks the empty form once per back-off.
+5. Done 2026-12-02: the replacement. G is a monthly sweep (30 plan-days; retry 3, doubling to 30) that
+   names follows and never removes. The census's following side is the sweep plus the graph, never
+   authoritative. A manual scan sweeps first, then the owner can prune. Step 4 (passive traffic) is no longer
+   needed: the web client offers no sort on this list.
 5. Not done: the `enum-novel` value in the drift detail (step 5 of the first list); a design is ready
    (digits only, below the scrubber's kept-number bound). `npm run livetest` was not run.

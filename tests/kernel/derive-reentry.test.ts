@@ -3,13 +3,15 @@
  * equals today's seven-day windows; the head walk, its allowance, the page size and the order check.
  */
 import fc from 'fast-check';
+import { CENSUS_POLICY } from '@/kernel/census-policy';
 import { driftConfirmThreshold } from '@/kernel/derive';
+import { censusFollowerPages, followingSweepPages } from '@/kernel/derive-reads';
 import {
   coversHeader, followingBackoffPlanDays, frontierRun, headPageAllowance, headWalkPages, measuredRowsPerPage, minOrderPairs,
   orderAgreementRequired, orderVerdict, WEEKLY_CYCLE,
 } from '@/kernel/derive-reentry';
 import { EMPIRICAL } from '@/kernel/fundamentals';
-import { POLICY } from '@/kernel/policy';
+import { BOUNDS, POLICY } from '@/kernel/policy';
 import { BOUNDS_REENTRY } from '@/kernel/reentry-policy';
 
 test('WEEKLY_CYCLE is the period of the weekly activity shape', () => {
@@ -18,31 +20,41 @@ test('WEEKLY_CYCLE is the period of the weekly activity shape', () => {
 });
 
 test('the reentry bounds are the spec values', () => {
-  // FOLLOWING_WALK_PAGES is spec §9.2's SURFACE.followingWalkPages: the ordered response plus one plain probe.
-  // FOLLOWING_SPACING_PLAN_DAYS: the owner-offered spacing between full following reads (2026-11-13 handoff).
+  // FOLLOWING_WALK_PAGES: the following pages the plan books each day (the sweep draws the rest from the shared total).
+  // FOLLOWING_SPACING_PLAN_DAYS: the owner's monthly sweep; FOLLOWING_RETRY_PLAN_DAYS: the first wait after a failed one.
   expect(BOUNDS_REENTRY).toEqual({ MIN_ROWS_PER_PAGE: 10, FRONTIER_PAGES_MAX: 5, FOLLOWING_WALK_PAGES: 2,
-    FOLLOWING_SPACING_PLAN_DAYS: 3 });
+    FOLLOWING_SPACING_PLAN_DAYS: 30, FOLLOWING_RETRY_PLAN_DAYS: 3 });
 });
 
-describe('followingBackoffPlanDays: the wait after failed following checks', () => {
+describe('followingBackoffPlanDays: the wait after failed following sweeps', () => {
+  const R = BOUNDS_REENTRY.FOLLOWING_RETRY_PLAN_DAYS;
   const N = BOUNDS_REENTRY.FOLLOWING_SPACING_PLAN_DAYS;
 
-  test('the spacing, doubling per failure, capped at the weekly cycle: 3, 6, 7, 7', () => {
-    expect([1, 2, 3, 4, 9, 1_000].map(followingBackoffPlanDays)).toEqual([3, 6, 7, 7, 7, 7]);
+  test('the retry wait, doubling per failure, never past the monthly spacing: 3, 6, 12, 24, 30', () => {
+    expect([1, 2, 3, 4, 5, 9, 1_000].map(followingBackoffPlanDays)).toEqual([3, 6, 12, 24, 30, 30, 30]);
   });
 
   test('a count of zero or below, or a fraction, reads as the first failure', () => {
-    expect(followingBackoffPlanDays(0)).toBe(N);
-    expect(followingBackoffPlanDays(-3)).toBe(N);
-    expect(followingBackoffPlanDays(Number.NaN)).toBe(N);
-    expect(followingBackoffPlanDays(1.7)).toBe(N);
+    expect(followingBackoffPlanDays(0)).toBe(R);
+    expect(followingBackoffPlanDays(-3)).toBe(R);
+    expect(followingBackoffPlanDays(Number.NaN)).toBe(R);
+    expect(followingBackoffPlanDays(1.7)).toBe(R);
   });
 
-  test('law: a whole number of plan-days, never below the spacing, never past the cap, never shrinking', () => {
+  test('law: a whole number of plan-days, never below the retry wait, never past the spacing, never shrinking', () => {
     fc.assert(fc.property(fc.integer({ min: -5, max: 200 }), (k) => {
       const d = followingBackoffPlanDays(k);
-      return Number.isInteger(d) && d >= N && d <= Math.max(N, WEEKLY_CYCLE) && followingBackoffPlanDays(k + 1) >= d;
+      return Number.isInteger(d) && d >= R && d <= N && followingBackoffPlanDays(k + 1) >= d;
     }), { numRuns: 300, seed: 20261130 });
+  });
+});
+
+describe('followingSweepPages: the page bound of the monthly sweep', () => {
+  test('sized from the following count like a census list, with the census fallback and cap', () => {
+    expect(followingSweepPages(2_000)).toBe(censusFollowerPages(2_000, 50));
+    expect(followingSweepPages(2_000)).toBeGreaterThanOrEqual(Math.ceil(2_000 / 50));
+    expect(followingSweepPages(null)).toBe(BOUNDS.RIM.LIST_WALK_MAX_PAGES);
+    expect(followingSweepPages(10_000_000)).toBe(CENSUS_POLICY.maxWalkPages);
   });
 });
 

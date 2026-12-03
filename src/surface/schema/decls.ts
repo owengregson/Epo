@@ -43,7 +43,7 @@ export interface ContinuationDecl {
   /** Names under which `true` reads as "more". */
   readonly moreFlagName: RegExp;
   /** How each list is requested: page by page, or the whole list in one response. */
-  readonly composedForm: { readonly followers: 'paged'; readonly following: 'whole-list' };
+  readonly composedForm: { readonly followers: 'paged'; readonly following: 'whole-list' | 'sweep' };
 }
 
 /** The relationship key names every relationship record is read by (by presence). */

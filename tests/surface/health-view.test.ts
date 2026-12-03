@@ -51,6 +51,18 @@ describe('lists', () => {
     expect(area(view([{ ...drift, seen: T }]), 'lists')?.paused).toEqual(['cleanup', 'exploration']);
   });
 
+  test('the following list is a sweep (2026-12-01): its walk verdicts pause neither pruning nor finding people', () => {
+    // The retired fixed order's end claims (the owner's store holds one from 2026-11-14) and any later ones.
+    const verdicts = ['end-claim-false', 'no-continuation-evidence', 'cursor-veto']
+      .map((cls) => row({ endpoint: 'following-list', cls, path: '(walk)', seen: T }));
+    expect(area(view(verdicts, [read({ endpoint: 'following-list' })]), 'lists')).toMatchObject({ state: 'ok', paused: [] });
+  });
+
+  test('an unreadable following page still pauses pruning, but never finding people (it reads other lists)', () => {
+    const unreadable = row({ endpoint: 'following-list', cls: 'rows-unreadable', path: 'users', seen: T });
+    expect(area(view([unreadable]), 'lists')?.paused).toEqual(['cleanup']);
+  });
+
   test('recovered source rows count toward exploration only', () => {
     const source = row({ endpoint: 'followers-list', cls: 'recovered', path: 'data.users', detail: '{"role":"source-rows"}', seen: T });
     expect(area(view([source]), 'lists')).toMatchObject({ state: 'paused', paused: ['exploration'] });

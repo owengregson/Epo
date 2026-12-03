@@ -117,7 +117,7 @@ export function wireFollowback(d: GraphBuildDeps, w: FollowbackWiring): Followba
       },
     },
     head: (a) => walkFollowersHead({ walker, facts: storeHeadFacts(store, ownPk), clock, sentinel }, a),
-    following: (a) => checkFollowing({ walker, facts: storeFollowingFacts(store, ownPk, w.plan.dayClock), clock, sentinel }, a),
+    following: (a) => checkFollowing({ walker, facts: storeFollowingFacts(store, ownPk), clock, sentinel }, a),
     autoAccept: () => d.resolveSettings().autoAcceptFollowRequests,
     // Every step's transition reaches the status at once (spec §9.6 output).
     report: () => d.plan.pushStatus(),

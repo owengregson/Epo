@@ -833,7 +833,8 @@ export class PruneEngine {
     };
     this.emitStatus();
 
-    const bounds = this.deps.plan?.censusBounds?.(this.deps.clock.now(), { followers: header?.followers ?? preScanStats?.followers ?? null });
+    const bounds = this.deps.plan?.censusBounds?.(this.deps.clock.now(), { followers: header?.followers ?? preScanStats?.followers ?? null,
+      following: header?.following ?? preScanStats?.following ?? null });
     if (bounds !== undefined && bounds.followers + bounds.following > bounds.walkMax) throw new Error('too-large');
     const followingFetch = await this.deps.ownFollowing.fetchAllPks({
       ...scanOpts, ...(bounds === undefined ? {} : { census: { pages: bounds.following, walkMax: bounds.walkMax } }),
@@ -842,14 +843,14 @@ export class PruneEngine {
         this.emitStatusThrottled();
       },
     });
-    const followingPks = followingFetch.pks;
+    // Who-you-follow: what the sweep saw plus the follows the graph holds (the re-ranked sweep proves no absence).
+    const followingPks = [...new Set([...followingFetch.pks, ...this.deps.store.accountsWeFollow()])];
     this.followingCount = followingPks.length;
     if (this.superseded(token) || followingFetch.reason === 'stop-requested') {
       return this.abortedScan(followingPks.length, 0, 'between-phases');
     }
-    // A truncated FOLLOWING walk yields a smaller candidate set (safe direction)
-    // but also a wrong census — refuse it the same way. Fail loud, never guess.
-    assertFetchComplete('following', followingFetch);
+    // The following list is a sweep (2026-12-01): its end is never proof, so only a wall stops the scan here.
+    if (followingFetch.reason.startsWith('sentinel:')) assertFetchComplete('following', followingFetch);
     this.scanPhase = 'followers';
     this.emitStatus();
 
@@ -875,7 +876,6 @@ export class PruneEngine {
     // one) must be covered; when the scan refreshed it, an unknown header fails closed.
     const ownStats = header ?? this.deps.store.getAccount(this.deps.ownPk);
     const headerRequired = this.deps.refreshOwnStats !== undefined;
-    assertScanCoverage('following', followingPks.length, ownStats?.following ?? null, { headerRequired });
     assertScanCoverage('followers', followerSet.size, ownStats?.followers ?? null, { headerRequired });
 
     // Feed the whole census back into the shared graph BEFORE computing candidates
@@ -887,7 +887,7 @@ export class PruneEngine {
     // list COVERS the header count — completion alone is the walk's opinion.
     const ingestAt = this.deps.clock.now();
     this.deps.store.ingestScanCensus(followingPks, [...followerSet], ingestAt, {
-      authoritative: censusAuthority(followingPks.length, followerSet.size, ownStats), planDay: this.deps.plan?.dayWindow(ingestAt),
+      authoritative: { ...censusAuthority(followingPks.length, followerSet.size, ownStats), following: false }, planDay: this.deps.plan?.dayWindow(ingestAt),
     });
 
     // Accounts the growth engine is actively managing (awaiting a follow-back,

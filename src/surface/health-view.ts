@@ -69,8 +69,15 @@ function failing(row: DriftRowView): boolean {
   return row.cls === 'wall' && detailOf(row).family === 'server-error';
 }
 
+/**
+ * The following list is a sweep (2026-12-01): re-ranked pages whose end proves nothing, feeding no absence verdict and
+ * no source. Its walk verdicts (the retired fixed order's end claims among them) pause nothing.
+ */
+const sweepVerdict = (row: DriftRowView): boolean => row.endpoint === 'following-list' && CONTINUATION.has(row.cls);
+
 /** The activities one signature pauses in its area; empty when it pauses nothing. */
 function pausesOf(area: SurfaceArea, row: DriftRowView): PausedActivity[] {
+  if (sweepVerdict(row)) return [];
   const absent = ABSENCE.has(row.cls);
   switch (area) {
     case 'profiles':
@@ -88,10 +95,10 @@ function pausesOf(area: SurfaceArea, row: DriftRowView): PausedActivity[] {
   }
 }
 
-/** A drifted list page in the sense of spec §10.6: it counts toward pausing exploration. */
-const driftedListPage = (row: DriftRowView): boolean =>
+/** A drifted list page in the sense of spec §10.6: it counts toward pausing exploration (which reads followers lists). */
+const driftedListPage = (row: DriftRowView): boolean => row.endpoint !== 'following-list' && (
   CONTINUATION.has(row.cls) || ABSENCE.has(row.cls) || row.cls === 'rows-unreadable'
-  || (row.cls === 'recovered' && detailOf(row).role === 'source-rows');
+  || (row.cls === 'recovered' && detailOf(row).role === 'source-rows'));
 
 const adaptingRow = (row: DriftRowView): boolean =>
   row.cls === 'recovered' || (row.cls === 'unrouted' && row.hintPattern !== null) || row.cls === 'confirm-unrecognized';

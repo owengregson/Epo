@@ -127,7 +127,7 @@ function InProgress(): JSX.Element {
               <span>{r.meta}</span>
               {r.marker === 'outside' ? (
                 <span class="dx-tag dx-tag--hold">
-                  <Icon name="circle-exclamation" /> Changed outside Epo · not yet verified
+                  <Icon name="circle-exclamation" /> Changed outside Epo · named at the monthly check
                 </span>
               ) : null}
             </span>

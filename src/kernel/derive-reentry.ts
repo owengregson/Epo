@@ -34,13 +34,12 @@ export function coversHeader(listed: number, known: number | null | undefined, q
 }
 
 /**
- * Plan-days the next full following read waits after `failures` failed ones in a row: the spacing, doubled per
- * further failure, capped at the weekly cycle (3, 6, 7, 7 …). A failed read never waits less than a whole one.
+ * Plan-days the next following sweep waits after `failures` failed ones in a row: the retry wait, doubled per
+ * further failure, never past the monthly spacing (3, 6, 12, 24, 30 …).
  */
 export function followingBackoffPlanDays(failures: number): number {
   const n = Math.max(1, Math.floor(failures) || 1);
-  const spacing = BOUNDS_REENTRY.FOLLOWING_SPACING_PLAN_DAYS;
-  return Math.min(spacing * 2 ** (n - 1), Math.max(spacing, WEEKLY_CYCLE));
+  return Math.min(BOUNDS_REENTRY.FOLLOWING_RETRY_PLAN_DAYS * 2 ** (n - 1), BOUNDS_REENTRY.FOLLOWING_SPACING_PLAN_DAYS);
 }
 
 /** The fewest pairs at which one disagreement still clears the bar: ⌈1 / (1 − agreement)⌉ (50). */

@@ -99,7 +99,8 @@ const MAYBE_UNASKED: ReadonlySet<string> = new Set(['read-budget', 'stopped']);
  * nothing.
  */
 export function afterFollowing(s: ReopenState, res: FollowingOutcome, now: number, censusAt: number | null): ReopenState {
-  if (res.ok) return { ...s, following: { checkedAt: now, count: res.count, complete: true, added: res.added }, followingAttempt: null };
+  // A sweep is never a verified whole list (2026-12-01): `complete` records that it is not.
+  if (res.ok) return { ...s, following: { checkedAt: now, count: res.count, complete: false, added: res.added }, followingAttempt: null };
   if (MAYBE_UNASKED.has(res.reason) && res.pages === 0) return s;
   const prior = s.followingAttempt ?? null;
   const streak = prior !== null && prior.failedAt >= (censusAt ?? Number.NEGATIVE_INFINITY) ? prior.failures : 0;

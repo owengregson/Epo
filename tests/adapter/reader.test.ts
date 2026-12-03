@@ -450,8 +450,9 @@ describe('SURFACE.listPageScript (direct list pagination)', () => {
 
   test('later pages resume from the cursor; the following variant hits following/', () => {
     const script = SURFACE.listPageScript('42', 'following', 'QVFEabc==');
-    // Following is read in the fixed order (the default is re-ranked per request).
-    expect(script).toContain("/following/?count=50&order=date_followed_earliest'");
+    // Following is a sweep since 2026-12-01: the fixed order answers empty, so the plain form pages by offset.
+    expect(script).toContain("/following/?count=50'");
+    expect(script).not.toContain('order=');
     expect(script).toContain('max_id');
     expect(script).toContain('"QVFEabc=="');
   });

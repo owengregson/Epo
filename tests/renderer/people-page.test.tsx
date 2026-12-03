@@ -142,18 +142,18 @@ describe('PeoplePage', () => {
 describe('the People lanes mark outside changes until the following check ran (spec §9.1, Appendix E.2)', () => {
   const own = (followingUnverified: number) => ({ followers: null, following: { count: 10, at: 1 }, followingUnverified });
 
-  it('marks a following count that moved outside Epo as not yet verified', async () => {
+  it('marks a following count that moved outside Epo until the monthly check names it', async () => {
     statusSignal.value = { ...idleStatus({ queued: 7 }), own: own(3) };
     mount();
     await act(async () => {});
-    expect(screen.getByText('Changed outside Epo · not yet verified')).toBeTruthy();
+    expect(screen.getByText('Changed outside Epo · named at the monthly check')).toBeTruthy();
   });
 
   it('drops the mark once the check accounted for every change', async () => {
     statusSignal.value = { ...idleStatus({ queued: 7 }), own: own(0) };
     mount();
     await act(async () => {});
-    expect(screen.queryByText('Changed outside Epo · not yet verified')).toBeNull();
+    expect(screen.queryByText('Changed outside Epo · named at the monthly check')).toBeNull();
   });
 });
 

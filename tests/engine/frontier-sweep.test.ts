@@ -1,6 +1,7 @@
 import { FollowbackWatcher } from '@/engine/followback-watcher';
 import { FrontierSweep, type SweepPlanView } from '@/engine/frontier-sweep';
 import { FakeClock } from '@/governors/clock';
+import { BOUNDS_REENTRY } from '@/kernel/reentry-policy';
 import { sweepFacts } from '@/main/services/sweep-facts';
 import type { FeedPassOptions, FeedReadResult } from '@/rim/feed-source';
 import { advanceWatermark, type FeedWatermark } from '@/rim/feed-watermark';
@@ -13,6 +14,8 @@ import { openTestStore } from '../kit/store';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
+/** The monthly sweep's spacing in plan-days (a kernel dial). */
+const SWEEP_DAYS = BOUNDS_REENTRY.FOLLOWING_SPACING_PLAN_DAYS;
 const NOW = Date.UTC(2026, 10, 3, 12);
 let store: KnowledgeStore;
 let clock: FakeClock;
@@ -53,7 +56,7 @@ function sweepWith(o: { plan?: Partial<SweepPlanView>; feed?: (w: FeedWatermark 
     head: async (a) => { calls.head.push(a); return initialized(a); },
     following: async () => {
       calls.following += 1;
-      return o.following?.() ?? { ok: true, complete: true, count: 3, removed: 1, added: 2 };
+      return o.following?.() ?? { ok: true, complete: false, count: 3, removed: 0, added: 2 };
     },
     facts: sweepFacts(store, 'ME', watcher), autoAccept: () => true });
   return { sweep, calls };
@@ -116,27 +119,27 @@ test('Boost defers the head walk and the following check; their frontiers keep',
   expect(res.steps.find((s) => s.id === 'followers-head')?.step).toEqual({ state: 'skipped', why: 'boost' });
 });
 
-test('a session reads the following list when its count moved outside Epo, at most once per three plan-days', async () => {
+test('a session sweeps the following list when its count moved outside Epo, at most once a month', async () => {
   header(NOW - 20 * HOUR, 100, 50);
   header(NOW - 1_000, 104, 57);
   const { sweep, calls } = sweepWith();
   const res = await sweep.run('session', new AbortController().signal);
   expect(calls.following).toBe(1);
-  expect(store.reopen.get()?.following).toEqual({ checkedAt: NOW, count: 3, complete: true, added: 2 });
+  expect(store.reopen.get()?.following).toEqual({ checkedAt: NOW, count: 3, complete: false, added: 2 });
   expect(store.reopen.get()?.followingAttempt).toBeNull();
-  expect(res.summary?.following.outsideEpo).toBe(1);
+  expect(res.summary?.following.outsideEpo).toBe(2); // named by the sweep; a sweep names no unfollows
   clock.advance(HOUR);
   await sweep.run('session', new AbortController().signal);
   expect(calls.following).toBe(1);
-  // The count moves again the next day, and the day after: the read still waits out its spacing.
-  for (const day of [1, 2]) {
+  // The count moves again the next day and late in the month: the sweep still waits out its spacing.
+  for (const day of [1, SWEEP_DAYS - 1]) {
     clock.set(NOW + day * DAY);
     header(clock.now() - 1_000, 104, 57 + day);
     await sweep.run('session', new AbortController().signal);
     expect(calls.following).toBe(1);
   }
-  clock.set(NOW + 3 * DAY);
-  header(clock.now() - 1_000, 104, 61);
+  clock.set(NOW + SWEEP_DAYS * DAY);
+  header(clock.now() - 1_000, 104, 57 + SWEEP_DAYS + 1);
   await sweep.run('session', new AbortController().signal);
   expect(calls.following).toBe(2);
 });
@@ -165,12 +168,12 @@ test('a failed following check is recorded durably and backs the next ask off: 3
   await session();
   expect(calls.following).toBe(2);
   // A whole read clears the back-off and stamps the frontier.
-  result = { ok: true, complete: true, count: 3, removed: 0, added: 0 };
+  result = { ok: true, complete: false, count: 3, removed: 0, added: 0 };
   clock.set(NOW + 9 * DAY);
   await session();
   expect(calls.following).toBe(3);
   expect(store.reopen.get()?.followingAttempt).toBeNull();
-  expect(store.reopen.get()?.following).toMatchObject({ checkedAt: NOW + 9 * DAY, complete: true });
+  expect(store.reopen.get()?.following).toMatchObject({ checkedAt: NOW + 9 * DAY, complete: false });
 });
 
 test('a stop or a refused budget AFTER the ordered page was answered still asked: it backs off like a failure', async () => {
@@ -187,23 +190,25 @@ test('a stop or a refused budget AFTER the ordered page was answered still asked
 test('a complete census after a failure lifts the hold and restarts the failure streak', async () => {
   header(NOW - 20 * HOUR, 100, 50);
   header(NOW - 1_000, 104, 57);
-  const { sweep, calls } = sweepWith({ following: () => ({ ok: false, reason: 'incomplete', pages: 2 }) });
+  const { sweep, calls } = sweepWith({ following: () => ({ ok: false, reason: 'shape-mismatch', pages: 2 }) });
   const session = () => sweep.run('session', new AbortController().signal);
   await session();
   clock.set(NOW + 3 * DAY);
   await session();
   expect(store.reopen.get()?.followingAttempt?.failures).toBe(2); // the streak: the next wait would be 6
-  // A census read both lists whole five plan-days later (its own spacing then holds G for three).
+  // A census swept the list five plan-days later; its own spacing then holds G for a month.
   store.savePruneCensus({ at: NOW + 5 * DAY, following: 57, followers: 104, scrapedFollowing: 57, scrapedFollowers: 104,
     notFollowingBack: 0, candidates: 0 });
-  clock.set(NOW + 7 * DAY);
+  clock.set(NOW + (4 + SWEEP_DAYS) * DAY);
   header(clock.now() - 1_000, 104, 58);
   await session();
-  expect(calls.following).toBe(2); // still within the census's three plan-days
-  clock.set(NOW + 8 * DAY);
+  expect(calls.following).toBe(2); // still within the census's month
+  clock.set(NOW + (5 + SWEEP_DAYS) * DAY);
+  header(clock.now() - 1_000, 104, 59);
   await session();
-  expect(calls.following).toBe(3); // the old streak's six plan-days (to NOW + 8d) no longer hold it
-  expect(store.reopen.get()?.followingAttempt).toMatchObject({ failures: 1, failedAt: NOW + 8 * DAY });
+  expect(calls.following).toBe(3);
+  // The census was newer than the old streak's last failure, so this failure starts a new streak.
+  expect(store.reopen.get()?.followingAttempt).toMatchObject({ failures: 1, failedAt: NOW + (5 + SWEEP_DAYS) * DAY });
 });
 
 test('the following check waits for a fresh own header: its coverage is judged against it', async () => {
@@ -213,7 +218,7 @@ test('the following check waits for a fresh own header: its coverage is judged a
   let following = 0;
   const sweep = new FrontierSweep({ clock, ownPk: 'ME', launchAt: NOW - HOUR, plan: { view: () => view() },
     header: { land: async () => false, visit: async () => 'failed' }, feed: { fetchSince: async (w) => ok(w) },
-    head: initialized, following: async () => { following += 1; return { ok: true, complete: true, count: 3, removed: 0, added: 0 }; },
+    head: initialized, following: async () => { following += 1; return { ok: true, complete: false, count: 3, removed: 0, added: 0 }; },
     facts: sweepFacts(store, 'ME', watcher), autoAccept: () => true });
   await sweep.run('session', new AbortController().signal);
   expect(following).toBe(0);
