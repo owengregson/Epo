@@ -59,3 +59,22 @@ and surface pause. A new keyword, account entry, verified rule or paused protect
 press even when saved after the visit. It never repeats the visit, admission or journal-dispatch mark. Practice
 mode is also read again before a physical press. A refusal after the initial header press remains an uncertain
 action for ordinary journal settlement; the guard does not guess whether the server changed the relationship.
+
+## Amendment 2026-12-03 — the owner chooses whether bio keywords keep non-followers
+
+The owner asked for keywords that keep only people who follow back. The rule rejected above is back, as a
+choice, not a replacement. `ProtectionSettings.wordKeep` is `'always'` (the default, and the value a settings file
+without the key reads, with no review) or `'followers'`. Settings → Protection shows it under the keywords:
+"If a bio has one of these words, don't unfollow them: Always / Only if they follow you back".
+
+- **The predicate reads follow-back state for this one rule.** `ProtectionSubject.followsBack` is
+  `boolean | undefined`. Under `'followers'` a bio word is consulted only when `followsBack !== false`, so a
+  known non-follower is judged as if no words were set, and an unknown flag still keeps (fail closed). People
+  and the verified rule ignore the flag. L-PROT still holds for rules; a new property pins the flag's
+  direction: a non-follower is never protected more than the same account following back.
+- **Both layers.** Selection reads the graph's active follower edge (`KnowledgeStore.followsOwn`); a missing
+  edge reads `false`, as the churn and prune selections already read it. The click reads the fresh visit's own
+  `followsUs` flag (`freshSubject(obs, username, followsUs)`), so a stale edge never decides the press.
+- `protectionKey` includes the choice, so switching it makes the reconciler re-judge every kept record. Switching
+  to "Only if they follow you back" releases kept non-followers to the queue; they are unfollowed within the
+  normal daily limits, each one verified again at the click.

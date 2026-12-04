@@ -61,6 +61,16 @@ test('the protection counts read the followed accounts with the one predicate', 
   });
 });
 
+test('under "only if they follow you back" a word counts and marks followers only', () => {
+  const { settings, source } = rig();
+  settings.apply([{ op: 'protect-rule', rule: 'wordKeep', value: 'followers' }], 'user');
+  // a_b's "CAFÉ owner" bio matches, but a_b does not follow back.
+  expect(source.facts().protection).toMatchObject({ protectedFollowing: 2, byRule: { account: 1, verified: 1, bioWord: 0 },
+    byWord: { cafe: 0, runner: 0 } });
+  const known = source.suggest('a_', 'known');
+  expect(known.kind === 'ok' && known.rows.map((r) => [r.username, r.protected])).toEqual([['a_b', false]]);
+});
+
 test('suggestions match a prefix (wildcards escaped), followed first, limited, marked when protected', () => {
   const { source } = rig();
   const known = source.suggest('@A', 'known');

@@ -125,7 +125,7 @@ describe('I2 — zero reads on refused mutations', () => {
   });
 
   test('paused protection', async () => {
-    const paused = compileProtection({ accounts: [], words: [], wordMatch: 'anywhere', keepVerified: true }, 'needs-review', 1);
+    const paused = compileProtection({ accounts: [], words: [], wordMatch: 'anywhere', wordKeep: 'always', keepVerified: true }, 'needs-review', 1);
     const r = rig({ before: due, protection: paused });
     await refusedWithoutReading(r, 'unfollow', { kind: 'protection-paused' });
   });

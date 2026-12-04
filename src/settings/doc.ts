@@ -97,7 +97,7 @@ export const DEFAULT_DOC: SettingsDocV2 = {
   intent: RECOMMENDED_INTENT,
   seed: '',
   overrides: {},
-  protection: { accounts: [], words: [], wordMatch: 'anywhere', keepVerified: true },
+  protection: { accounts: [], words: [], wordMatch: 'anywhere', wordKeep: 'always', keepVerified: true },
   protectionState: 'ready',
   prefs: {
     practice: false, acceptRequests: true, boost: { hours: SETTINGS_POLICY.BOOST.DEFAULT_HOURS, acceptRequests: true },

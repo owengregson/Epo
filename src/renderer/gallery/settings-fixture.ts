@@ -23,6 +23,7 @@ const PROTECTION: ProtectionSettings = {
   ],
   words: [{ text: 'photographer', addedAt: AT }, { text: 'family', addedAt: AT }],
   wordMatch: 'anywhere',
+  wordKeep: 'always',
   keepVerified: true,
 };
 

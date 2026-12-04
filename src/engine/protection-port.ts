@@ -35,7 +35,7 @@ export function createProtectionPort(d: ProtectionPortDeps): ProtectionPort {
 
 /** No rule configured and nothing paused: what a rig without the settings service runs on. */
 export const UNCONFIGURED_PROTECTION: ProtectionIndex = compileProtection(
-  { accounts: [], words: [], wordMatch: 'anywhere', keepVerified: false }, 'ready', 0,
+  { accounts: [], words: [], wordMatch: 'anywhere', wordKeep: 'always', keepVerified: false }, 'ready', 0,
 );
 
 /** The port over {@link UNCONFIGURED_PROTECTION}; main always wires the settings service's index instead. */

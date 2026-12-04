@@ -49,6 +49,18 @@ describe('P5/P6 — the run', () => {
     expect(churn.unfollows).toEqual(['u2']);
   });
 
+  test('"only if they follow you back": a word never shields a prune candidate, which does not follow back', async () => {
+    const { store, churn, rig, engine } = build([OWN_PK, '1', '2']);
+    rig.words('dog').wordKeep('followers');
+    bio(store, '1', 'Dog mom 🐶');
+    bio(store, '2', 'photographer');
+    await engine.scan();
+    expect(engine.status()).toMatchObject({ candidates: 2, remaining: 2, rawRemaining: 2 });
+    expect(engine.candidateViews(store.getPruneScan()?.remaining ?? []).map((r) => r.protectedBy)).toEqual([null, null]);
+    await engine.run();
+    expect(churn.unfollows).toEqual(['u1', 'u2']);
+  });
+
   test('a rule added mid-run is honoured from that moment on; the protected row is consumed', async () => {
     const { store, churn, rig, engine } = build([OWN_PK, '1', '2', '3']);
     await engine.scan();

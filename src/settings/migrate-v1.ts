@@ -177,7 +177,7 @@ export function migrateV1(raw: string, opts: MigrateOptions): MigrationOutcome {
       intent,
       seed,
       overrides,
-      protection: { accounts: accounts.accounts, words: words.words, wordMatch: 'anywhere', keepVerified: true },
+      protection: { accounts: accounts.accounts, words: words.words, wordMatch: 'anywhere', wordKeep: 'always', keepVerified: true },
       protectionState: accounts.nonString + words.nonString > 0 ? 'needs-review' : 'ready',
       prefs: { ...DEFAULT_DOC.prefs, practice: v1.dryRun, acceptRequests: v1.autoAcceptFollowRequests },
       app: { ...DEFAULT_DOC.app, tourCompletedAt: v1.tourCompletedAt },

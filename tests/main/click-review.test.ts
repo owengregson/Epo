@@ -128,7 +128,7 @@ test('a surface gate pausing unfollows defers an unfollow before any read; a fol
 
 describe('step 5–6: protection on the fresh fields, then sources (spec §7.4, §9.7)', () => {
   const words = (...ws: string[]) => compileProtection({ accounts: [], words: ws.map((text) => ({ text, addedAt: 0 })),
-    wordMatch: 'anywhere', keepVerified: true }, 'ready', 1);
+    wordMatch: 'anywhere', wordKeep: 'always', keepVerified: true }, 'ready', 1);
   const seen = (fields: Observation['fields'], followsUs: boolean | null = false): void => {
     visit.mockImplementation(async () => ({
       ok: true, obs: { accountPk: 'a', observedAt: clock.now(), source: 'profile', fields: { username: 'alice', ...fields } },
@@ -141,7 +141,7 @@ describe('step 5–6: protection on the fresh fields, then sources (spec §7.4, 
   };
 
   test('a paused index refuses every unfollow before any read; follows go on', async () => {
-    const paused = compileProtection({ accounts: [], words: [], wordMatch: 'anywhere', keepVerified: false }, 'needs-review', 1);
+    const paused = compileProtection({ accounts: [], words: [], wordMatch: 'anywhere', wordKeep: 'always', keepVerified: false }, 'needs-review', 1);
     expect(await verdictOf(review({ protection: () => paused }))).toEqual({ kind: 'protection-paused', state: 'needs-review' });
     expect(visit).not.toHaveBeenCalled();
     expect(profileReads()).toBe(0);
@@ -171,6 +171,23 @@ describe('step 5–6: protection on the fresh fields, then sources (spec §7.4, 
     seen({ bio: 'x', isVerified: false });
     store.addTarget({ accountPk: 'a', source: 'seed', status: 'active', chainIndex: 0 });
     expect(await verdictOf(review({ protection: () => words('cafe') }))).toEqual({ kind: 'protected', by: 'source', match: 'a' });
+  });
+
+  test('"only if they follow you back": the fresh follow-back flag decides; an unread flag still keeps', async () => {
+    const only = compileProtection({ accounts: [], words: [{ text: 'cafe', addedAt: 0 }], wordMatch: 'anywhere',
+      wordKeep: 'followers', keepVerified: false }, 'ready', 1);
+    const bioWord = { kind: 'protected', by: 'bio-word', match: 'cafe' };
+    seen({ bio: 'my cafe' }, true);
+    expect(await verdictOf(review({ protection: () => only }))).toEqual(bioWord);
+    seen({ bio: 'my cafe' }, null);
+    expect(await verdictOf(review({ protection: () => only }))).toEqual(bioWord);
+    seen({ bio: 'my cafe' }, false);
+    expect(await verdictOf(review({ protection: () => only }))).toBeNull();
+    seen({}, false); // an unread bio cannot keep a non-follower either
+    expect(await verdictOf(review({ protection: () => only }))).toBeNull();
+    // "Always" (the default) keeps the same non-follower.
+    seen({ bio: 'my cafe', isVerified: false }, false);
+    expect(await verdictOf(review({ protection: () => words('cafe') }))).toEqual(bioWord);
   });
 
   test('clear goes on to the relationship review: a confirmed non-follower proceeds', async () => {

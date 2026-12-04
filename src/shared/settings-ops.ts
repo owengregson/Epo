@@ -4,7 +4,7 @@
  * `saved` result carries the ops that undo it. Renderer-safe types only.
  */
 import type { Intent, IntentKey } from './settings-intent';
-import type { KeepWord, ParamValue, ProtectedAccount } from './settings-model';
+import type { KeepWord, ParamValue, ProtectedAccount, WordKeep } from './settings-model';
 import type { ParamKey, SectionId } from './settings-params';
 import type { SettingsView } from './settings-view';
 
@@ -27,6 +27,7 @@ export type SettingsOp =
   | { readonly op: 'word-remove'; readonly text: string }
   | { readonly op: 'protect-rule'; readonly rule: 'keepVerified'; readonly value: boolean }
   | { readonly op: 'protect-rule'; readonly rule: 'wordMatch'; readonly value: 'anywhere' | 'whole-word' }
+  | { readonly op: 'protect-rule'; readonly rule: 'wordKeep'; readonly value: WordKeep }
   /** System only. */
   | { readonly op: 'protect-link'; readonly pk: string; readonly username: string; readonly at: number }
   | { readonly op: 'pref'; readonly key: 'practice' | 'acceptRequests' | 'boost.acceptRequests'; readonly value: boolean }

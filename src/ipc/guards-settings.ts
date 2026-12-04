@@ -9,6 +9,7 @@ import {
   ACTIVITY_LEVELS, AUDIENCE_FOCUSES, AUDIENCE_SIZES, CAUTIONS, CLEANUP_LEVELS, CONSISTENCIES, DAY_SHAPES,
   MAX_DAYS_OFF, MUTUAL_POLICIES, PATIENCES, RHYTHMS, WEEKLY_SHAPES,
 } from '@/shared/settings-intent';
+import { WORD_KEEPS } from '@/shared/settings-model';
 import type { SettingsOp } from '@/shared/settings-ops';
 import { T2_PARAM_KEYS, TEMPO_PARAM_KEYS } from '@/shared/settings-params';
 
@@ -58,6 +59,7 @@ const OP = z.union([
   z.object({ op: z.literal('word-remove'), text: WORD }),
   z.object({ op: z.literal('protect-rule'), rule: z.literal('keepVerified'), value: z.boolean() }),
   z.object({ op: z.literal('protect-rule'), rule: z.literal('wordMatch'), value: z.enum(['anywhere', 'whole-word']) }),
+  z.object({ op: z.literal('protect-rule'), rule: z.literal('wordKeep'), value: z.enum(WORD_KEEPS) }),
   z.object({ op: z.literal('protect-link'), pk: PK, username: USERNAME, at: FINITE }),
   z.object({ op: z.literal('pref'), key: z.enum(['practice', 'acceptRequests', 'boost.acceptRequests']), value: z.boolean() }),
   z.object({ op: z.literal('pref'), key: z.literal('boost.hours'), value: FINITE }),

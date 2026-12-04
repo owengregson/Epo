@@ -31,6 +31,7 @@ export const PRUNE_COPY = {
   protection: 'Protection',
   protectionLine: '{a} accounts and {w} bio keywords are protected.',
   protectionVerified: 'Verified accounts are kept too.',
+  protectionWordsFollowers: 'Bio keywords keep only people who follow you back, so they don’t stop a prune.',
   protectionNever: 'Epo never prunes anyone protected.',
   protectionEdit: 'Edit in Settings',
   protectionUnknown: 'Your protection list appears once your settings load.',

@@ -26,7 +26,7 @@ let reconciler: ProtectionReconciler;
 beforeEach(() => {
   store = memoryStore();
   clock = new FakeClock(T0);
-  rules = { accounts: [], words: [{ text: 'cafe', addedAt: 0 }], wordMatch: 'anywhere', keepVerified: false };
+  rules = { accounts: [], words: [{ text: 'cafe', addedAt: 0 }], wordMatch: 'anywhere', wordKeep: 'always', keepVerified: false };
   state = 'ready';
   rev = 1;
   const dayClock = calendarPlanDayClock({ now: () => clock.now() });
@@ -54,6 +54,30 @@ test('Exit 1: a record no rule protects anymore returns to the lifecycle', () =>
   rules = { ...rules, words: [] };
   expect(reconciler.reapply('rules')).toEqual({ kept: 0, released: 2, rechecking: 0 });
   expect([stateOf('1'), stateOf('2')]).toEqual(['pending_followback', 'followed_back']);
+});
+
+test('under "only if they follow you back", a non-follower kept by a word returns; a follower stays kept', () => {
+  rules = { ...rules, wordKeep: 'followers' };
+  store.setOwnPk('ME');
+  kept('1', { keptReason: 'bio-word', keptMatch: 'cafe' });
+  kept('2', { keptReason: 'bio-word', keptMatch: 'cafe', followedBackAt: 5 });
+  kept('3', { keptReason: 'unreadable-bio', recheckAt: T0 + MS_PER_DAY, checkFailures: 1 });
+  bio('1', 'my cafe');
+  bio('2', 'my cafe');
+  store.observeEdge('2', 'ME', 'follows', true, T0);
+  expect(reconciler.reapply('day-roll')).toEqual({ kept: 1, released: 2, rechecking: 0 });
+  expect([stateOf('1'), stateOf('2'), stateOf('3')]).toEqual(['pending_followback', 'kept', 'pending_followback']);
+});
+
+test('switching the keyword choice is a rules change: the next sync re-judges and releases a kept non-follower', () => {
+  store.setOwnPk('ME');
+  kept('1', { keptReason: 'bio-word', keptMatch: 'cafe' });
+  bio('1', 'my cafe');
+  expect(reconciler.sync(clock.now())).toEqual({ kept: 1, released: 0, rechecking: 0 });
+  expect(reconciler.sync(clock.now())).toBeNull();
+  rules = { ...rules, wordKeep: 'followers' };
+  expect(reconciler.sync(clock.now())).toEqual({ kept: 0, released: 1, rechecking: 0 });
+  expect(stateOf('1')).toBe('pending_followback');
 });
 
 test('Exit 1 on a changed stored fact: the bio no longer matches', () => {

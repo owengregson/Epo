@@ -1,9 +1,11 @@
 /**
  * The one protection predicate (spec §7.3): people by pk (or, unlinked, by username), Unicode-folded bio
- * words and verified accounts. It never reads follow-back state, and it is monotone: adding an entry, a word
+ * words and verified accounts. Bio words keep always or, by the owner's choice (`wordKeep: 'followers'`,
+ * ADR 0214 amendment 2026-12-03), only someone who follows back: evidence that they do not sets the bio aside,
+ * unknown follow-back keeps the rule. People and verified accounts are kept either way. Adding an entry, a word
  * or a rule never turns a protected or unknown subject clear. Pure, renderer-safe.
  */
-import type { ProtectionSettings, ProtectionState } from './settings-model';
+import type { ProtectionSettings, ProtectionState, WordKeep } from './settings-model';
 
 export interface ProtectionIndex {
   /** The settings revision it was compiled from. */
@@ -16,6 +18,8 @@ export interface ProtectionIndex {
   /** Folded, trimmed, non-blank, deduped. */
   readonly words: readonly string[];
   readonly wordMatch: 'anywhere' | 'whole-word';
+  /** 'followers': a bio word keeps only someone who follows back. */
+  readonly wordKeep: WordKeep;
   readonly keepVerified: boolean;
 }
 
@@ -26,6 +30,8 @@ export interface ProtectionSubject {
   readonly bio: string | undefined;
   /** undefined = not present in THIS evidence. */
   readonly isVerified: boolean | undefined;
+  /** Whether they follow the own account in THIS evidence; undefined = not present (a followers-only word still applies). */
+  readonly followsBack: boolean | undefined;
 }
 
 export type ProtectedBy = 'account' | 'verified' | 'bio-word' | 'source';
@@ -60,7 +66,7 @@ export function compileProtection(p: ProtectionSettings, state: ProtectionState,
     if (a.linkedAt === null && a.username.length > 0) usernames.add(a.username.toLowerCase());
   }
   const words = [...new Set(p.words.map((w) => foldText(w.text).trim()).filter((w) => w.length > 0))];
-  return { rev, state, pks, usernames, words, wordMatch: p.wordMatch, keepVerified: p.keepVerified };
+  return { rev, state, pks, usernames, words, wordMatch: p.wordMatch, wordKeep: p.wordKeep, keepVerified: p.keepVerified };
 }
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -77,19 +83,23 @@ export function matchedWord(bio: string, idx: Pick<ProtectionIndex, 'words' | 'w
   return null;
 }
 
-/** Precedence: paused → protected (account, verified, bio-word) → unknown → clear. */
+/**
+ * Precedence: paused → protected (account, verified, bio-word) → unknown → clear. The bio steps run when words
+ * are configured, and under 'followers' only while the evidence does not say they do not follow back.
+ */
 export function protectionVerdict(s: ProtectionSubject, idx: ProtectionIndex): ProtectionVerdict {
   if (idx.state !== 'ready') return { kind: 'paused', state: idx.state };
   if (idx.pks.has(s.pk)) return { kind: 'protected', by: 'account', match: s.pk };
   const handle = s.username === null ? null : s.username.toLowerCase();
   if (handle !== null && idx.usernames.has(handle)) return { kind: 'protected', by: 'account', match: handle };
   if (idx.keepVerified && s.isVerified === true) return { kind: 'protected', by: 'verified', match: 'verified' };
-  if (idx.words.length > 0 && s.bio !== undefined) {
+  const bioRule = idx.words.length > 0 && (idx.wordKeep === 'always' || s.followsBack !== false);
+  if (bioRule && s.bio !== undefined) {
     const word = matchedWord(s.bio, idx);
     if (word !== null) return { kind: 'protected', by: 'bio-word', match: word };
   }
-  // 'unknown' only when a configured rule lacks its fact in this evidence.
-  if (idx.words.length > 0 && s.bio === undefined) return { kind: 'unknown', missing: 'bio' };
+  // 'unknown' only when a rule that applies lacks its fact in this evidence.
+  if (bioRule && s.bio === undefined) return { kind: 'unknown', missing: 'bio' };
   if (idx.keepVerified && s.isVerified === undefined) return { kind: 'unknown', missing: 'verified' };
   return { kind: 'clear' };
 }

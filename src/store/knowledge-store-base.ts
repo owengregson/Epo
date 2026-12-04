@@ -134,6 +134,14 @@ export abstract class KnowledgeStoreBase {
     if (filled !== null) this.changed();
   }
 
+  /**
+   * Whether `pk` follows the own account by the graph: an active follower edge. Undefined until the own pk is set.
+   * A missing edge reads false here, as the churn and prune selections read it; the click judges the fresh flag.
+   */
+  followsOwn(pk: string): boolean | undefined {
+    return this.ownPk === null ? undefined : this.relationships.getEdge(pk, this.ownPk, 'follows')?.status === 'active';
+  }
+
   /** Every own-header observation joins the header series, in the observation's own write (ADR 0704). */
   protected noteOwnHeader(obs: Observation): void {
     const { followers, following } = obs.fields;

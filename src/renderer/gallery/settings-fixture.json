@@ -72,6 +72,7 @@
    }
   ],
   "wordMatch": "anywhere",
+  "wordKeep": "always",
   "keepVerified": true
  },
  "protectionState": "ready",

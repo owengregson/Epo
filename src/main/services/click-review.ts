@@ -87,7 +87,7 @@ export function createClickReview(d: ClickReviewDeps) {
 
   /** Protection uses the current rules against this visit's evidence, including immediately before dispatch. */
   const protect = (username: string, pk: string, seen: ProfileSeen): void => {
-    const verdict = protectionClickVerdict(protectionVerdict(freshSubject(seen.obs, username), d.protection()));
+    const verdict = protectionClickVerdict(protectionVerdict(freshSubject(seen.obs, username, seen.viewer.followsUs), d.protection()));
     if (verdict !== null) throw reviewed(verdict);
     if (store.getTarget(pk) || store.getAccount(pk)?.role === 'retained_target') {
       throw reviewed({ kind: 'protected', by: 'source', match: pk });

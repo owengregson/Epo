@@ -9,7 +9,7 @@ import {
   ACTIVITY_LEVELS, AUDIENCE_FOCUSES, AUDIENCE_SIZES, CAUTIONS, CLEANUP_LEVELS, CONSISTENCIES, DAY_SHAPES,
   type DayOfWeek, type Intent, MAX_DAYS_OFF, MUTUAL_POLICIES, PATIENCES, type QuietHours, RHYTHMS, WEEKDAYS, WEEKLY_SHAPES,
 } from '@/shared/settings-intent';
-import type { KeepWord, ParamValue, ProtectedAccount, ProtectionSettings } from '@/shared/settings-model';
+import { type KeepWord, type ParamValue, type ProtectedAccount, type ProtectionSettings, WORD_KEEPS } from '@/shared/settings-model';
 import { T2_PARAM_KEYS, TEMPO_PARAM_KEYS } from '@/shared/settings-params';
 import { DEFAULT_DOC, type OverrideEntry, RECOMMENDED_INTENT, type SettingsDocV2 } from './doc';
 
@@ -106,7 +106,8 @@ const account = (v: unknown): ProtectedAccount | null =>
 const word = (v: unknown): KeepWord | null =>
   isObj(v) && typeof v.text === 'string' && isNum(v.addedAt) ? { text: v.text, addedAt: v.addedAt } : null;
 const PROTECTION_RULES = {
-  accounts: listOf(account), words: listOf(word), wordMatch: oneOf(['anywhere', 'whole-word'] as const), keepVerified: bool,
+  accounts: listOf(account), words: listOf(word), wordMatch: oneOf(['anywhere', 'whole-word'] as const), wordKeep: oneOf(WORD_KEEPS),
+  keepVerified: bool,
 } satisfies { [K in keyof ProtectionSettings]: Rule<ProtectionSettings[K]> };
 
 const nonNegInt = keep((v): v is number => Number.isInteger(v) && (v as number) >= 0);

@@ -1,5 +1,15 @@
 # Peanut v3 — Overnight Build Handoff
 
+> **2026-12-03 (4.1.1: bio keywords can keep only people who follow you back) —** On branch
+> `feat/bio-keyword-choice`. Settings → Protection has a new choice under the keywords: "If a bio has one of
+> these words, don't unfollow them: Always / Only if they follow you back". It defaults to Always, so nothing
+> changes until the owner picks the other option. Under that option a known non-follower's bio is ignored, and
+> an unknown follow-back state still keeps. Selection reads the graph's follower edge; the click reads the
+> fresh visit's own flag. Switching the choice re-judges kept records, so kept non-followers return to the
+> queue and are unfollowed within the normal limits. Details: ADR 0214, amendment 2026-12-03. Gates on
+> Windows: typecheck, lint, gen checks, boundaries (0 / 55), page check and dev build pass; jest matches the
+> Windows baseline. `npm run livetest` was not run.
+
 > **2026-12-02 (following list is a monthly sweep; pruning unpaused; full-width stage bar) —** On branch
 > `fix/following-list-ordered-form`. The web client has no sort on the following list, and both sorted
 > requests answer empty, so step G no longer reads the list whole. It sweeps the plain, re-ranked pages to
