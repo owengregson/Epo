@@ -22,16 +22,16 @@ const seedFollower = (pk: string, fields: AccountFields): void => {
 const scanner = (over?: { cfg?: { dailyPlanSize: number } }): Scanner =>
   new Scanner({ store, ...over });
 
-// Scorer defaults: peak plateau r∈[1.0,1.2] → 1.0; in-band edge lower; soft edge < 0.6;
-// privateBoost +0.15; verified/too-small/too-large/ratio-excluded → ineligible.
+// Scorer defaults (owner's model): followers and following each peak near 6,000; following ÷ followers full from
+// 1:1 to 2:1; private +0.5 of a signal; verified/too-small/too-large/ratio-excluded → ineligible. Scores in [0, 1].
 
 test('ranks eligible followers by descending score and enqueues queued records', () => {
-  // peak private → score clamps to 1.0 (highest)
-  seedFollower('peakPriv', { followers: 1000, following: 1100, isPrivate: true });
-  // in-band public (r=1.4) → ~0.73 (middle)
-  seedFollower('inband', { followers: 1000, following: 1400 });
-  // soft-edge public (r=2.0) → 0.4 (lowest eligible)
-  seedFollower('softPub', { followers: 1000, following: 2000 });
+  // near-peak size, private → ~0.81 (highest)
+  seedFollower('peakPriv', { followers: 6000, following: 6600, isPrivate: true });
+  // mid size, public, on the plateau → ~0.63 (middle)
+  seedFollower('inband', { followers: 3000, following: 3300 });
+  // small, public, past 2:1 (r=2.6) → ~0.48 (lowest eligible)
+  seedFollower('softPub', { followers: 1000, following: 2600 });
 
   // Ineligible: must never be queued.
   seedFollower('verified', { followers: 1000, following: 1100, isVerified: true });
@@ -43,7 +43,7 @@ test('ranks eligible followers by descending score and enqueues queued records',
   expect(plan.targetPk).toBe(TARGET);
   expect(plan.considered).toBe(6);
   expect(plan.eligible).toBe(3);
-  // Descending score order: peak-private > in-band > soft-edge.
+  // Descending score order: peak-private > mid > small soft-edge.
   expect(plan.queued).toEqual(['peakPriv', 'inband', 'softPub']);
 
   // Each queued pk has a `queued` follow_record with the target set and role 'candidate'.
@@ -90,17 +90,17 @@ test('ineligible-with-counts candidates are skipped; no-counts ones await enrich
 });
 
 test('a peak-ratio private account outranks a soft-edge public one', () => {
-  seedFollower('softPub', { followers: 1000, following: 2000 }); // r=2.0 → 0.4
-  seedFollower('peakPriv', { followers: 1000, following: 1100, isPrivate: true }); // → 1.0
+  seedFollower('softPub', { followers: 1000, following: 2600 }); // r=2.6 → ~0.48
+  seedFollower('peakPriv', { followers: 6000, following: 6600, isPrivate: true }); // → ~0.81
 
   const plan = scanner().planTarget(TARGET);
   expect(plan.queued).toEqual(['peakPriv', 'softPub']);
 });
 
 test('dailyPlanSize caps the number of enqueued candidates', () => {
-  seedFollower('peakPriv', { followers: 1000, following: 1100, isPrivate: true }); // 1.0
-  seedFollower('inband', { followers: 1000, following: 1400 }); // ~0.73
-  seedFollower('softPub', { followers: 1000, following: 2000 }); // 0.4
+  seedFollower('peakPriv', { followers: 6000, following: 6600, isPrivate: true }); // ~0.81
+  seedFollower('inband', { followers: 3000, following: 3300 }); // ~0.63
+  seedFollower('softPub', { followers: 1000, following: 2600 }); // ~0.48
 
   const plan = scanner({ cfg: { dailyPlanSize: 2 } }).planTarget(TARGET);
 

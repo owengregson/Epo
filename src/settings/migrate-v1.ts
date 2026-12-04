@@ -119,11 +119,12 @@ export function migrateV1(raw: string, opts: MigrateOptions): MigrationOutcome {
   slower('sessions.gapTypical', 'gapTypical', v1.gapMedianSeconds, derived.gapMedianSeconds, basis.gapTypicalSeconds(intent));
   slower('sessions.gapMinimum', 'gapMinimum', v1.gapFloorSeconds, derived.gapFloorSeconds, basis.gapMinimumSeconds(intent));
   const curve = Object.fromEntries(CURVE_KEYS.map((k) => [k, v1[k]])) as unknown as RatioCurve;
-  if (CURVE_KEYS.some((k) => curve[k] !== basis.likelyCurve[k])) set('audience.ratioCurve', curve, basis.likelyCurve);
+  // A v1 value is customised only when it differs from the v1 default; the override records today's recommendation.
+  if (CURVE_KEYS.some((k) => curve[k] !== basis.historical.ratioCurve[k])) set('audience.ratioCurve', curve, basis.likelyCurve);
   if (sizeEntry === undefined) {
     set('audience.followerRange', { min: v1.minFollowers, max: v1.maxFollowers }, basis.audienceSize.everyday);
   }
-  if (v1.privateBoost !== 0 && v1.privateBoost !== basis.privateEdge) {
+  if (v1.privateBoost !== 0 && v1.privateBoost !== basis.historical.privateEdge) {
     set('audience.privateBoost', v1.privateBoost, intent.preferPrivate ? basis.privateEdge : 0);
   }
   if (v1.maxRetries !== DEFAULT_SETTINGS.maxRetries) set('unfollow.attempts', v1.maxRetries, DEFAULT_SETTINGS.maxRetries);
@@ -242,6 +243,10 @@ function effectiveMismatches(v1: Settings, doc: SettingsDocV2, r: ResolvedParams
   for (const [knob, key] of RETAINED) {
     // Spec §6.10: the historical default follows the new plan; only a custom cleanup cap is retained.
     if (knob === 'pruneDailyLimit' && v1[knob] === basis.historical.cleanupPerDay) continue;
+    // The scoring model changed (2026-12-01): a curve point or private edge at its v1 default follows today's model.
+    const curveKey = (CURVE_KEYS as readonly string[]).includes(knob) ? (knob as (typeof CURVE_KEYS)[number]) : null;
+    if (curveKey !== null && v1[curveKey] === basis.historical.ratioCurve[curveKey]) continue;
+    if (knob === 'privateBoost' && v1[knob] === basis.historical.privateEdge) continue;
     const value = knob === 'followbackSweepHours' || knob === 'pruneDailyLimit' ? r[key].value : e[knob];
     if (value === v1[knob] || (knob === 'followbackSweepHours' && notes.some((n) => n.kind === 'faster-value-dropped' && n.key === 'checksEveryHours'))) continue;
     const outside = typeof v1[knob] === 'number' && !within(v1[knob] as number, r[key].bounds);

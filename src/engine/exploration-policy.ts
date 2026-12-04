@@ -22,6 +22,11 @@ export function planDayStartBefore(window: (t: number) => PlanDayWindow, t: numb
   return w.startsAt;
 }
 
+/** The instant the last `span` plan-days began, today included (1: today's own start), through the one boundary. */
+export function planDaysSince(window: (t: number) => PlanDayWindow, now: number, span: number): number {
+  return planDayStartBefore(window, now, span - 1);
+}
+
 /**
  * The freshness windows in plan-days (spec §5.16): a fact observed at or after this instant is within today and the
  * six plan-days before it, so it lapses as `planDayStartAfter(WEEKLY_CYCLE)` of its own plan-day begins.

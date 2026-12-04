@@ -32,10 +32,11 @@ commit (a crash re-reads at most one step's span):
   `FRONTIER_PAGES_MAX` pages; one page initializes the frontier on the upgrade launch; rows above the
   frontier are narrowed by list position only when the order self-check says newest-first. A head walk
   never removes an edge, and a walk that read no page sets no frontier.
-- **G** the following check: the ordered whole-list response plus the plain end probe, in session mode
-  only, at most once per plan-day, when the following residual is non-zero. Only a verified-complete
-  read yields verdicts: a managed record the owner unfollowed becomes `external`; new follows are
-  outside follows. Until G runs, the People lanes mark outside changes "not yet verified".
+- **G** the following sweep (amended 2026-11-30 and 2026-12-02, below): the plain following list read by
+  offset to the server's end, in session mode only, at most once per `FOLLOWING_SPACING_PLAN_DAYS` (30)
+  plan-days, when the following residual is non-zero. It names follows (new rows are outside follows) and
+  proves nothing missing: it never ends an edge or a managed record. An outside unfollow is found at the
+  click-time read. Until G runs, the People lanes mark outside changes as named at the monthly check.
 - **J** the journal (`effect_intents`) and **T** the managed timers, store-only: `advanceTimers` runs at
   graph build and on every tick.
 
@@ -92,3 +93,70 @@ The drawer shares the Reader's observed-response memo with every other consumer.
 visits retain their `catch-up` or `check` debit use. The dialog fallback shares the graph's activity
 clock, and boot landing/identity confirmation record their ends there so the first catch-up read
 waits from the completed landing. No additional pre-reveal navigation is introduced.
+
+## Amendment 2026-11-30 — the following check is spaced, backs off, and must cover the header
+
+On 2026-11-13 the ordered following request began answering a well-formed empty page. Step G had been
+downloading the whole list about once a plan-day (the residual is almost never zero); daily downloads also
+came before the ordered form's soft wall of 2026-09-20. Whether they caused either wall is unconfirmed.
+The changes below make G rarer and safer; none changes what a successful G proves:
+
+- **Spacing.** A whole read — G's own or a complete census's — holds the next G for
+  `BOUNDS_REENTRY.FOLLOWING_SPACING_PLAN_DAYS` (3) plan-days, today included, counted through the plan's
+  day clock (`sincePlanDays` → `planDaysSince`). The census no longer only suppresses G on its own plan-day.
+- **Back-off.** A failed G records `followingAttempt {failedAt, failures, reason}` in `reopen_state`; the
+  next G waits `followingBackoffPlanDays(failures)` plan-days (3, 6, then the weekly cycle, 7). Before
+  this, a failure persisted nothing and G was re-asked at the first sweep of every plan session. Only a
+  refused read budget or the owner's stop **before Instagram answered a page** (`pages === 0`) records
+  nothing; the same ends after page 1 — the whole list already downloaded — count as failures. A whole read
+  newer than the failure lifts the hold; G's own success clears the record, and a census restarts the
+  streak. `following.checkedAt` stays the last success, so the residual anchor and the "not yet verified"
+  marker are unchanged.
+- **Evidence.** An empty whole-list page is no evidence: the walk stops `no-continuation-evidence`
+  without the plain probe (which would ask offset 0, the head of the list). G, like the census, turns
+  absence into verdicts only when the list covers the own header's following count at the census absence
+  share (`coversHeader`, `POLICY.CENSUS_ABSENCE_COVERAGE`); an unknown header refuses, and G waits for a
+  header fresher than the check spacing (`no-header`) so the comparison is never against a stale count.
+  Before this, an empty ordered page whose probe answered empty (or a JSON 400) would have ended the walk
+  "complete" with zero rows and ended every following edge and managed record.
+
+Not changed: the residual's definition (a tolerance was proposed and deferred; spacing bounds the cost),
+the census's own cadence, and the prune census's whole-list form, which shares the ordered request.
+
+Known limits: an account whose following list is really empty can no longer complete a following walk
+(an empty ordered page is indistinguishable from the refusal); a list persistently more than 2% short
+of its header (ghosts, hidden accounts) makes G refuse every time, one whole-list read (two requests) per back-off; and on the
+plan-day the quiet minute changes, `planDayStartBefore` can count one plan-day short, shortening one hold.
+
+## Amendment 2026-12-02 — the following list is a monthly sweep; the census's following side is never proof
+
+The fixed order still answered an empty page on 2026-12-01, and `order=date_followed_latest` did too.
+The web client offers no sort on this list, so no whole-list form is left to restore. The list is now
+read as a **sweep**: the plain form (`CONTINUATION.composedForm.following = 'sweep'`), which Instagram
+re-ranks per request, paged by offset until the server says it has no more. The walker stops
+`no-more-pages` / `unverified-end` and never asks the end probe. A sweep end is not a walk-drift
+verdict, and the health view pauses nothing on a following-list continuation signature, including the
+retired form's `end-claim-false`. Following-list rows no longer count toward the exploration pause.
+`whole-list` stays a declared form, so the ordered request can come back as a one-line change.
+
+- **Step G** reads at most `followingSweepPages(header.following)` pages (the census page bound at 50
+  rows a page), drawn from the shared list-page daily total. `FOLLOWING_WALK_PAGES` (2) is only what the
+  plan books each day. G runs at most every `FOLLOWING_SPACING_PLAN_DAYS` (**30**) plan-days. After a
+  failed sweep it waits `followingBackoffPlanDays(n)`: `FOLLOWING_RETRY_PLAN_DAYS` (3) doubled per
+  failure up to 30 (3, 6, 12, 24, 30). Every row is written as it parses: the account, our edge, and an
+  outside follow if Epo does not manage it. A sweep **never removes**. It ends no edge and no managed
+  record, does not reset the outside count, and persists `complete: false`. A re-ranked list that ends
+  early only costs names, never a wrong verdict. The 2026-11-30 coverage rule (`coversHeader`) no longer
+  applies to G, because G writes no absence.
+- **The prune census** builds its following set as sweep rows ∪ the graph's `accountsWeFollow()`. It
+  stops only on a sentinel wall, and its following side is never authoritative
+  (`authoritative.following = false`), so no following absence becomes a verdict. The followers side is
+  unchanged: it must cover the header to be authoritative. `censusBounds` fits the followers list first;
+  the sweep takes what the session has left, up to its own bound. A manual scan therefore refreshes the
+  following list before a manual prune. This lifts the "pruning stays paused" state from 2026-11-13.
+- **Unfollows** were always verified by the click-time profile read (above). An account the owner
+  unfollowed outside Epo is found there, or by the followers-side census.
+
+Known limits: a sweep that runs short of the true list (re-ranking repeats rows) leaves some outside
+follows unnamed until the next sweep or a click-time read. The outside count still comes from the
+header. Not run: `npm run livetest`.

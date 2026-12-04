@@ -450,10 +450,20 @@ describe('SURFACE.listPageScript (direct list pagination)', () => {
 
   test('later pages resume from the cursor; the following variant hits following/', () => {
     const script = SURFACE.listPageScript('42', 'following', 'QVFEabc==');
-    // Following is read in the fixed order (the default is re-ranked per request).
-    expect(script).toContain("/following/?count=50&order=date_followed_earliest'");
+    // Following is a sweep since 2026-12-01: the fixed order answers empty, so the plain form pages by offset.
+    expect(script).toContain("/following/?count=50'");
+    expect(script).not.toContain('order=');
     expect(script).toContain('max_id');
     expect(script).toContain('"QVFEabc=="');
+  });
+
+  test('the plain form (the end probe, and the probe tool\'s splice target) carries no order and ends at the count', () => {
+    // src/probe/probe-main.ts windowExperiment splices a parameter in after "/following/?count=50'": it must exist.
+    for (const cursor of [null, '1400']) {
+      const script = SURFACE.listPageScript('42', 'following', cursor, true);
+      expect(script).toContain("/following/?count=50'");
+      expect(script).not.toContain('order=');
+    }
   });
 });
 

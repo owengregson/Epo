@@ -1249,7 +1249,8 @@ describe('PruneEngine.scan — coverage against the refreshed header', () => {
 
   test('a refreshed scan with no header to answer to fails closed', async () => {
     const h = build({ following: [OWN_PK, '1'], followers: ['9'], refreshOwnStats: async () => {} });
-    await expect(h.engine.scan()).rejects.toThrow(/Couldn't confirm your following count/);
+    // Following no longer answers to the header (a sweep, 2026-12-01); the followers side still fails closed.
+    await expect(h.engine.scan()).rejects.toThrow(/Couldn't confirm your follower count/);
     expect(h.store.getPruneCensus()).toBeNull();
     h.store.close();
   });
@@ -1259,6 +1260,43 @@ describe('PruneEngine.scan — coverage against the refreshed header', () => {
     h.ownFollowers.fetchAllPks = async () => ({ pks: ['9'], complete: true, reason: 'no-more-pages', quarantined: 1 });
     await expect(h.engine.scan()).rejects.toThrow(/row-issues/);
     expect(h.store.getPruneCensus()).toBeNull();
+    h.store.close();
+  });
+});
+
+describe('PruneEngine — the following side is a sweep plus the graph (2026-12-01)', () => {
+  // Instagram answers the fixed-order following list empty and the web has no sort: the following list is a
+  // re-ranked sweep that names follows and proves nothing missing. Who-you-follow is what it saw plus the
+  // follows the graph already holds; each unfollow is still verified at the click.
+  test('an unverified following sweep is enough: what it saw plus the follows the graph holds', async () => {
+    const h = build({ following: [OWN_PK, '1', '2'], followers: ['2'] });
+    h.store.observeEdge(OWN_PK, '7', 'follows', true, T0 - 1); // a follow the re-ranked sweep missed
+    h.store.observe({ accountPk: '7', observedAt: T0, source: 'profile', fields: { username: 'u7' } });
+    h.ownFollowing.fetchAllPks = async (): Promise<PruneScanFetch> =>
+      ({ pks: [OWN_PK, '1', '2'], complete: false, reason: 'no-more-pages' });
+    const result = await h.engine.scan();
+    expect(result.candidates.map((c) => c.pk).sort()).toEqual(['1', '7']);
+    expect(h.store.getEdge(OWN_PK, '7', 'follows')?.status).toBe('active');
+    h.store.close();
+  });
+
+  test('the census ends no following edge the sweep missed, even when the list covers the header', async () => {
+    const h = build({ following: [OWN_PK, '1'], followers: [] });
+    h.store.observeEdge(OWN_PK, '7', 'follows', true, T0 - 1);
+    h.store.observe({ accountPk: OWN_PK, observedAt: T0, source: 'profile', fields: { followers: 0, following: 1 } });
+    await h.engine.scan();
+    expect(h.store.getEdge(OWN_PK, '7', 'follows')?.status).toBe('active');
+    h.store.close();
+  });
+
+  test('a wall during the following sweep stops the scan and keeps the previous census', async () => {
+    const h = build({ following: [OWN_PK, '1'], followers: [] });
+    await h.engine.scan();
+    const first = h.store.getPruneCensus();
+    h.clock.advance(60_000);
+    h.ownFollowing.fetchAllPks = async (): Promise<PruneScanFetch> => ({ pks: [], complete: false, reason: 'sentinel:walled' });
+    await expect(h.engine.scan()).rejects.toThrow();
+    expect(h.store.getPruneCensus()).toEqual(first);
     h.store.close();
   });
 });

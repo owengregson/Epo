@@ -85,6 +85,14 @@ export function censusPagesMax(header: { readonly followers: number | null }, ro
   return Math.min(censusFollowerPages(header.followers, rowsPerPage ?? fallbackRows), CENSUS_POLICY.maxWalkPages);
 }
 
+/**
+ * The following sweep's page bound: the following count sized like a census list, at one slice's rows per page
+ * (the plain list's page size), the same cap; an unknown count keeps the walker's own bound.
+ */
+export function followingSweepPages(following: number | null): number {
+  return censusPagesMax({ followers: following }, null, EXPLORATION_POLICY.rowsPerSlice / EXPLORATION_POLICY.pagesPerSlice);
+}
+
 /** The head-walk term: the launch catch-up plus one head walk per session start. */
 export function frontierPages(sessionsPerDayMax: number): number {
   return (1 + Math.max(0, sessionsPerDayMax)) * BOUNDS_REENTRY.FRONTIER_PAGES_MAX;

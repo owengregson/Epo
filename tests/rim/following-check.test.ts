@@ -1,6 +1,12 @@
-import fc from 'fast-check';
+/**
+ * The following sweep (step G since 2026-12-01): the plain, re-ranked following list read once a month. It names
+ * follows — every row is a real follow, written as it parses — and proves nothing missing: it never removes an edge,
+ * never ends a managed record, never resets the outside count. Instagram answers the fixed order empty and the web
+ * has no sort, so no whole read exists to prove an absence with.
+ */
 import type { Sentinel } from '@/adapter/sentinel';
 import { calendarPlanDayClock } from '@/governors/plan-day-clock';
+import { followingSweepPages } from '@/kernel/derive-reads';
 import { checkFollowing, storeFollowingFacts } from '@/rim/following-check';
 import type { WalkArgs, WalkResult } from '@/rim/list-walk-types';
 import type { KnowledgeStore } from '@/store/knowledge-store';
@@ -13,7 +19,7 @@ beforeAll(() => setLevel('error'));
 
 const NOW = 5_000_000;
 
-/** A walker that returns the whole following list in one page and proves its end (or ends as told). */
+/** A walker that lists `pks` and ends as a sweep does (the server's end, unverified), or as told. */
 function listWalker(pks: readonly string[], end: Partial<WalkResult> = {}) {
   const calls: WalkArgs[] = [];
   return {
@@ -21,16 +27,16 @@ function listWalker(pks: readonly string[], end: Partial<WalkResult> = {}) {
     walkAll: async (a: WalkArgs): Promise<WalkResult> => {
       calls.push(a);
       for (const pk of pks) a.onObservation({ accountPk: pk, observedAt: NOW, source: 'following-list', fields: { username: `u${pk}` } }, null);
-      return { pks: [...pks], pages: 2, complete: true, endConfirmed: true, endEvidence: 'probe', quarantined: 0,
-        reason: 'no-more-pages', cursor: null, ...end };
+      return { pks: [...pks], pages: 2, complete: false, endConfirmed: false, quarantined: 0,
+        reason: 'no-more-pages', stopDetail: 'unverified-end', cursor: null, ...end };
     },
   };
 }
 
+/** Epo follows a (managed); the owner followed b and c outside Epo earlier; m is Epo's queued-then-followed record. */
 function setup(): KnowledgeStore {
   const store = openTestStore(':memory:');
   store.setOwnPk('ME');
-  // Epo follows a (managed); the owner followed b and c outside Epo earlier.
   for (const pk of ['a', 'b', 'c']) store.observeEdge('ME', pk, 'follows', true, NOW - 100);
   store.upsertFollowRecord(rec({ accountPk: 'a', state: 'pending_followback', followedAt: NOW - 100 }));
   store.upsertFollowRecord(rec({ accountPk: 'm', state: 'pending_followback', followedAt: NOW - 50 }));
@@ -38,94 +44,69 @@ function setup(): KnowledgeStore {
   return store;
 }
 
+const header = (store: KnowledgeStore, following: number): void =>
+  store.growth.noteOwnHeader({ at: NOW - 1, followers: 10, following });
+
 const run = (store: KnowledgeStore, walker: ReturnType<typeof listWalker>, signal = new AbortController().signal) =>
-  checkFollowing({ walker, facts: storeFollowingFacts(store, 'ME', calendarPlanDayClock()), clock: { now: () => NOW },
+  checkFollowing({ walker, facts: storeFollowingFacts(store, 'ME'), clock: { now: () => NOW },
     sentinel: new FakeSentinel() as unknown as Sentinel }, { ownPk: 'ME', signal });
 
-test('a whole read names outside follows and outside unfollows; managed records the owner unfollowed become external', async () => {
+test('a sweep writes every row as it parses and names outside follows; it ends nothing it did not see', async () => {
   const store = setup();
-  // The owner unfollowed a (Epo's) and c, and followed d; m is Epo's follow whose edge the read confirms.
+  header(store, 4);
+  // The sweep missed a and c (re-ranked pages) and found d, an outside follow; m is Epo's own follow.
   const walker = listWalker(['b', 'd', 'm']);
-  const res = await run(store, walker);
-  expect(res).toEqual({ ok: true, complete: true, count: 3, removed: 2, added: 1 });
-  expect(store.getEdge('ME', 'a', 'follows')?.status).toBe('removed');
-  expect(store.getEdge('ME', 'c', 'follows')?.status).toBe('removed');
-  expect(store.getEdge('ME', 'd', 'follows')?.status).toBe('active');
-  expect(store.getFollowRecord('a')?.state).toBe('external');
+  expect(await run(store, walker)).toEqual({ ok: true, complete: false, count: 3, removed: 0, added: 1 });
+  for (const pk of ['a', 'b', 'c', 'd', 'm']) expect(store.getEdge('ME', pk, 'follows')?.status).toBe('active');
+  expect(store.getFollowRecord('a')?.state).toBe('pending_followback');
   expect(store.getFollowRecord('m')?.state).toBe('pending_followback');
-  expect(walker.calls[0]).toMatchObject({ which: 'following', maxPages: 2, readUse: 'check' });
-  store.close();
+  expect(walker.calls[0]).toMatchObject({ which: 'following', readUse: 'check' });
 });
 
-test('a read that did not prove the whole list writes its rows but no absence', async () => {
+test('an empty or short sweep (the 2026-11-13 shape) ends nothing and leaves the outside count alone', async () => {
   const store = setup();
-  const res = await run(store, listWalker(['b', 'd'], { complete: false, reason: 'max-pages' }));
-  expect(res).toEqual({ ok: false, reason: 'incomplete' });
-  expect(store.getEdge('ME', 'a', 'follows')?.status).toBe('active');
-  expect(store.getEdge('ME', 'd', 'follows')?.status).toBe('active');
-  store.close();
+  header(store, 2_000);
+  const day = calendarPlanDayClock().window(NOW).startsAt;
+  const outsideBefore = store.growth.outsideSince(day);
+  for (const pks of [[], ['b']]) {
+    expect(await run(store, listWalker(pks))).toMatchObject({ ok: true, removed: 0 });
+    for (const pk of ['a', 'b', 'c']) expect(store.getEdge('ME', pk, 'follows')?.status).toBe('active');
+    expect(store.getFollowRecord('a')?.state).toBe('pending_followback');
+    expect(store.growth.outsideSince(day)).toBe(outsideBefore);
+  }
 });
 
-test('quarantined rows refuse every verdict', async () => {
+test('the sweep is sized from the own header\'s following count, or the walker\'s bound without one', async () => {
   const store = setup();
-  expect(await run(store, listWalker(['b'], { quarantined: 1 }))).toEqual({ ok: false, reason: 'incomplete' });
-  expect(store.getEdge('ME', 'a', 'follows')?.status).toBe('active');
-  store.close();
+  const unknown = listWalker([]);
+  await run(store, unknown);
+  expect(unknown.calls[0].maxPages).toBe(followingSweepPages(null));
+  header(store, 2_345);
+  const sized = listWalker([]);
+  await run(store, sized);
+  expect(sized.calls[0].maxPages).toBe(followingSweepPages(2_345));
 });
 
-test('a refused read budget and a stop are typed', async () => {
+test('a stagnant or page-capped sweep still names what it saw', async () => {
   const store = setup();
-  expect(await run(store, listWalker([], { complete: false, reason: 'read-budget', retryAt: 9 })))
-    .toEqual({ ok: false, reason: 'read-budget', retryAt: 9 });
-  expect(await run(store, listWalker([], { complete: false, reason: 'stop-requested' })))
-    .toEqual({ ok: false, reason: 'stopped' });
-  store.close();
+  for (const reason of ['stagnant', 'max-pages'] as const) {
+    expect(await run(store, listWalker(['b', 'e'], { reason, stopDetail: undefined }))).toMatchObject({ ok: true, count: 2 });
+  }
+  expect(store.getEdge('ME', 'e', 'follows')?.status).toBe('active');
 });
 
-
-test('exact additions replace estimates, survive partial reads, and repeated checks never double-charge (law)', async () => {
-  await fc.assert(fc.asyncProperty(fc.integer({ min: 1, max: 12 }), fc.integer({ min: 1, max: 6 }), async (n, repeats) => {
-    const store = setup();
-    const day = calendarPlanDayClock().window(NOW);
-    const additions = Array.from({ length: n }, (_, i) => `outside${i}`);
-    store.growth.noteOwnHeader({ at: day.startsAt + 1, followers: 10, following: 3 });
-    store.growth.noteOwnHeader({ at: NOW - 1, followers: 10, following: 3 + n + 9 });
-    await run(store, listWalker(additions, { complete: false, reason: 'max-pages' }));
-    expect(store.growth.outsideSince(day.startsAt)).toBe(n + 9);
-    const whole = ['a', 'b', 'c', 'm', ...additions];
-    expect(await run(store, listWalker(whole))).toMatchObject({ added: n });
-    for (let i = 0; i < repeats; i++) {
-      expect(await run(store, listWalker(whole))).toMatchObject({ added: 0 });
-      expect(store.growth.outsideSince(day.startsAt)).toBe(n);
-    }
-    // Epo's later public follow consumes one of the header's three new follows.
-    store.recordAction('engine-new', 'follow', 'ok', NOW + 1);
-    store.growth.noteOwnHeader({ at: NOW + 2, followers: 10, following: whole.length + 3 });
-    store.growth.invalidate();
-    expect(store.growth.outsideSince(day.startsAt)).toBe(n + 2);
-    expect(store.growth.outsideSince(day.endsAt)).toBe(0);
-    store.close();
-  }), { numRuns: 20 });
+test('failures are typed and carry the pages Instagram answered', async () => {
+  const store = setup();
+  expect(await run(store, listWalker([], { reason: 'read-budget', retryAt: 9 })))
+    .toEqual({ ok: false, reason: 'read-budget', retryAt: 9, pages: 2 });
+  expect(await run(store, listWalker([], { reason: 'stop-requested', pages: 0 }))).toEqual({ ok: false, reason: 'stopped', pages: 0 });
+  expect(await run(store, listWalker([], { reason: 'fetch-failed' }))).toEqual({ ok: false, reason: 'fetch-failed', pages: 2 });
+  expect(await run(store, listWalker([], { reason: 'sentinel:walled' }))).toEqual({ ok: false, reason: 'sentinel:walled', pages: 2 });
+  expect(await run(store, listWalker([], { reason: 'shape-mismatch', stopDetail: 'rows-unreadable' })))
+    .toEqual({ ok: false, reason: 'shape-mismatch', pages: 2 });
 });
 
-
-test('the first whole following list establishes stock while preserving the earlier header charge', async () => {
-  const store = openTestStore(':memory:');
-  store.setOwnPk('ME');
-  const day = calendarPlanDayClock().window(NOW);
-  store.growth.noteOwnHeader({ at: day.startsAt + 1, followers: 10, following: 100 });
-  store.growth.noteOwnHeader({ at: NOW - 1, followers: 10, following: 104 });
-  const stock = Array.from({ length: 104 }, (_, i) => `stock${i}`);
-  expect(await run(store, listWalker(stock))).toMatchObject({ added: 0 });
-  expect(store.growth.outsideSince(day.startsAt)).toBe(4);
-  expect(await run(store, listWalker([...stock, 'new-outside']))).toMatchObject({ added: 1 });
-  expect(store.growth.outsideSince(day.startsAt)).toBe(5);
-  expect(await run(store, listWalker([...stock, 'new-outside']))).toMatchObject({ added: 0 });
-  expect(store.growth.outsideSince(day.startsAt)).toBe(5);
-  store.close();
-});
-
-test('landed manual and engine follows without managed records are never charged again as outside follows', async () => {
+test('landed manual and engine follows without managed records are never charged as outside follows', async () => {
   const store = setup();
   store.recordAction('manual', 'follow', 'ok', NOW - 1);
   store.observe({ accountPk: 'private', observedAt: NOW - 200, source: 'profile', fields: { isPrivate: true } });
@@ -134,8 +115,6 @@ test('landed manual and engine follows without managed records are never charged
   store.markEffectDispatched(i.id, NOW - 2);
   store.settleEffectIntent(i.id, { result: 'ok', at: NOW - 1, ledger: 'none' });
   expect(await run(store, listWalker(['a', 'b', 'c', 'manual', 'private', 'intent', 'outside']))).toMatchObject({ added: 1 });
-  expect(store.growth.outsideSince(calendarPlanDayClock().window(NOW).startsAt)).toBe(1);
-  store.close();
 });
 
 test('a verified removal ends the exemption of an older Epo follow before an outside refollow', async () => {
@@ -143,5 +122,5 @@ test('a verified removal ends the exemption of an older Epo follow before an out
   store.recordAction('old', 'follow', 'ok', NOW - 200);
   store.observeEdge('ME', 'old', 'follows', false, NOW - 100);
   expect(await run(store, listWalker(['a', 'b', 'c', 'old']))).toMatchObject({ added: 1 });
-  store.close();
+  expect(store.getEdge('ME', 'old', 'follows')?.status).toBe('active');
 });

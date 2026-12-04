@@ -162,7 +162,8 @@ Decision 2 holds for the reopen sweep. The followers head walk reads our own fol
 head with the walker's list-page script, and the following check reads our own following list with the
 ordered whole-list response plus the plain end probe the web client itself makes; both are list-page
 reads under the walker's whole-list rule. No profile-info or friendship read is composed for them, and
-the own header comes from the landing's own profile load or one visit.
+the own header comes from the landing's own profile load or one visit. (Since 2026-12-02 the following
+list is a sweep of plain pages with no end probe: ADR 0213's amendment. Both reads are still list pages.)
 
 ## Amendment — 2026-11-03: one plan-derived activity clock (ADRs 0607, 0213)
 

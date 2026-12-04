@@ -1,68 +1,60 @@
 /**
- * The following check (step G, spec §9.1–9.3): our own following list read whole — the ordered
- * response plus one plain probe, through the walker's whole-list rule — so outside changes are known
- * exactly. Each row is written as it parses; only a verified-complete read removes an edge: managed
- * records the owner unfollowed become `external`, and accounts the owner followed are outside follows.
+ * The following sweep (step G, spec §9.1–9.3, amended 2026-12-01): our own following list read once a month in
+ * the plain form, which Instagram re-ranks per request, to the server's end. Every row is a real follow, written as
+ * it parses (account, our edge, a newly seen outside follow noted). A sweep proves nothing missing, so it never
+ * removes an edge, ends a managed record or resets the outside count: unfollows are verified at the click (ADR 0213)
+ * and the outside count stays header-based. The fixed order that once read the list whole now answers empty.
  */
 
 import type { Sentinel } from '@/adapter/sentinel';
 import type { Observation } from '@/adapter/surface-types';
-import type { PlanDayClock } from '@/kernel/plan';
-import { BOUNDS_REENTRY } from '@/kernel/reentry-policy';
+import { followingSweepPages } from '@/kernel/derive-reads';
 import type { ListPageWalker } from '@/rim/list-page-walker';
 import type { KnowledgeStore } from '@/store/knowledge-store';
 import type { FollowState } from '@/store/types';
 import * as logger from '@/utils/logger';
 
 export type FollowingCheckResult =
-  | { readonly ok: true; readonly complete: true; readonly count: number; readonly removed: number; readonly added: number }
-  | { readonly ok: false; readonly reason: 'read-budget' | 'shape-mismatch' | 'fetch-failed' | 'incomplete'
-      | `sentinel:${string}` | 'stopped'; readonly retryAt?: number };
+  | { readonly ok: true; readonly complete: false; readonly count: number; readonly removed: 0; readonly added: number }
+  | { readonly ok: false; readonly reason: 'read-budget' | 'shape-mismatch' | 'fetch-failed'
+      | `sentinel:${string}` | 'stopped'; readonly retryAt?: number;
+      /** Pages Instagram answered before the sweep ended: a stop or a refused budget after page 1 still asked. */
+      readonly pages: number };
 
-/** The narrow store port the check reads and writes. */
+/** The narrow store port the sweep reads and writes. */
 export interface FollowingFacts {
-  /** Who we follow by the graph before the read. */
+  /** Who we follow by the graph before the sweep. */
   activeFollowing(): ReadonlySet<string>;
+  /** The own profile header's following count, which sizes the sweep; null when never read. */
+  expectedFollowing(): number | null;
   /** One row of the list: the account and our edge to it, as it parses. */
   observeRow(obs: Observation): void;
-  /** A verified absence: our edge to `pk` ended outside Epo. */
-  removeFollowing(pk: string, at: number): void;
   /** Whether Epo manages a follow of `pk` (its follow is Epo's, not an outside one). */
   managed(pk: string): boolean;
-  noteOutside?(pk: string): void;
-  completeOutside?(seen: ReadonlySet<string>, at: number): number;
-  /** A managed record the owner unfollowed outside Epo becomes `external`. */
-  endManaged(pk: string, at: number): void;
+  /** A follow the graph did not hold and Epo did not make: an outside follow, now named. */
+  noteOutside(pk: string): void;
 }
 
 /** The record states in which Epo follows the account. */
 const FOLLOWING_STATES: ReadonlySet<FollowState> = new Set<FollowState>(['pending_followback', 'followed_back',
   'unfollow_queued', 'kept']);
 
-/** The store as the check's port. */
+/** The store as the sweep's port. */
 export function storeFollowingFacts(store: Pick<KnowledgeStore, 'accountsWeFollow' | 'observe' | 'observeEdge'
-  | 'getFollowRecord' | 'upsertFollowRecord' | 'growth' | 'getEdge'>, ownPk: string, planDay: Pick<PlanDayClock, 'window'>): FollowingFacts {
-  const managedRecord = (pk: string) => {
-    const rec = store.getFollowRecord(pk);
-    return rec !== null && FOLLOWING_STATES.has(rec.state) ? rec : null;
-  };
+  | 'getFollowRecord' | 'growth' | 'getEdge'>, ownPk: string): FollowingFacts {
   return {
     activeFollowing: () => store.accountsWeFollow(),
+    expectedFollowing: () => store.growth.latestOwnHeader()?.following ?? null,
     noteOutside: (pk) => store.growth.outsideFollowing.observe(pk),
-    completeOutside: (seen, at) => store.growth.completeOutsideFollowing(seen, planDay.window(at).startsAt, at),
     observeRow: (obs) => {
       store.observe(obs);
       store.observeEdge(ownPk, obs.accountPk, 'follows', true, obs.observedAt);
     },
-    removeFollowing: (pk, at) => store.observeEdge(ownPk, pk, 'follows', false, at),
     managed: (pk) => {
-      if (managedRecord(pk) !== null) return true;
+      const rec = store.getFollowRecord(pk);
+      if (rec !== null && FOLLOWING_STATES.has(rec.state)) return true;
       const edge = store.getEdge(ownPk, pk, 'follows');
       return store.growth.outsideFollowing.epoFollowing(pk, edge?.status === 'removed' ? edge.lastConfirmedAt : null);
-    },
-    endManaged: (pk, at) => {
-      const rec = managedRecord(pk);
-      if (rec !== null) store.upsertFollowRecord({ ...rec, state: 'external', reconciledAt: at });
     },
   };
 }
@@ -76,7 +68,7 @@ export interface FollowingCheckDeps {
 
 const FAILURES: ReadonlySet<string> = new Set(['read-budget', 'shape-mismatch', 'fetch-failed']);
 
-/** Read the whole following list; verified-complete or a typed failure (facts kept either way). */
+/** Sweep the following list: the follows it named (facts kept either way), or a typed failure. */
 export async function checkFollowing(d: FollowingCheckDeps, a: { readonly ownPk: string; readonly signal: AbortSignal }):
   Promise<FollowingCheckResult> {
   const before = d.facts.activeFollowing();
@@ -84,37 +76,24 @@ export async function checkFollowing(d: FollowingCheckDeps, a: { readonly ownPk:
   let added = 0;
   const walk = await d.walker.walkAll({
     pk: a.ownPk, which: 'following', sentinel: d.sentinel, readUse: 'check',
-    maxPages: BOUNDS_REENTRY.FOLLOWING_WALK_PAGES, shouldStop: () => a.signal.aborted,
+    maxPages: followingSweepPages(d.facts.expectedFollowing()), shouldStop: () => a.signal.aborted,
     onObservation: (obs) => {
       if (!seen.has(obs.accountPk)) {
         seen.add(obs.accountPk);
         if (!before.has(obs.accountPk) && !d.facts.managed(obs.accountPk)) {
           added += 1;
-          d.facts.noteOutside?.(obs.accountPk);
+          d.facts.noteOutside(obs.accountPk);
         }
       }
       d.facts.observeRow(obs);
     },
   });
   const retry = walk.retryAt === undefined ? {} : { retryAt: walk.retryAt };
-  if (walk.reason === 'stop-requested') return { ok: false, reason: 'stopped' };
-  if (FAILURES.has(walk.reason)) return { ok: false, reason: walk.reason as 'read-budget', ...retry };
-  if (walk.reason.startsWith('sentinel:')) return { ok: false, reason: walk.reason as `sentinel:${string}` };
-  // Only a proven whole list with every row read may turn an absence into a verdict.
-  if (!walk.complete || walk.quarantined > 0) {
-    logger.warn('rim.following-check: the list did not read whole, no verdicts', { reason: walk.reason,
-      pages: walk.pages, quarantined: walk.quarantined });
-    return { ok: false, reason: 'incomplete' };
-  }
-  const at = d.clock.now();
-  let removed = 0;
-  for (const pk of before) {
-    if (seen.has(pk)) continue;
-    d.facts.removeFollowing(pk, at);
-    d.facts.endManaged(pk, at);
-    removed += 1;
-  }
-  added = d.facts.completeOutside?.(seen, at) ?? added;
-  logger.info('rim.following-check: the following list read whole', { count: seen.size, added, removed });
-  return { ok: true, complete: true, count: seen.size, removed, added };
+  const pages = walk.pages;
+  if (walk.reason === 'stop-requested') return { ok: false, reason: 'stopped', pages };
+  if (FAILURES.has(walk.reason)) return { ok: false, reason: walk.reason as 'read-budget', ...retry, pages };
+  if (walk.reason.startsWith('sentinel:')) return { ok: false, reason: walk.reason as `sentinel:${string}`, pages };
+  // The server's end, a stagnant re-ranked stretch or the page bound: the sweep named what it saw, nothing more.
+  logger.info('rim.following-check: the following sweep ended', { count: seen.size, added, pages, reason: walk.reason });
+  return { ok: true, complete: false, count: seen.size, removed: 0, added };
 }

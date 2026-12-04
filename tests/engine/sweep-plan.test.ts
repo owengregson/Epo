@@ -1,10 +1,14 @@
 import { decideStep, type StepInputs, stale } from '@/engine/sweep-plan';
+import { BOUNDS_REENTRY } from '@/kernel/reentry-policy';
 import type { ReopenState } from '@/store/repos/reopen-state';
 
 const NOW = 1_000_000_000;
 const SPACING = 3_600_000;
 const TOL = 300_000;
 const DAY_START = NOW - 5 * SPACING;
+const DAY = 24 * SPACING;
+/** The start of plan-day `back` plan-days before today (fixed-length days suffice for the rule). */
+const dayStart = (back: number): number => DAY_START - back * DAY;
 
 const state = (over: Partial<ReopenState> = {}): ReopenState => ({ v: 1, feed: null, requests: null, lastSweep: null,
   lastCatchUp: null, following: null, head: { walkedAt: NOW - SPACING, rowsPerPage: 12, contiguous: true,
@@ -13,7 +17,7 @@ const inputs = (over: Partial<StepInputs> = {}): StepInputs => ({
   now: NOW, mode: 'session', light: false, launchAt: NOW - 1_000, checkSpacingMs: SPACING, clockToleranceMs: TOL,
   state: state(), lastHeaderAt: null, headerThisSweep: false, need: null,
   budget: { profiles: 1, notifications: 1, pages: 5, followingPages: 2 }, followingResidual: 0, feedGapThisSweep: false,
-  planDayStartsAt: DAY_START, planDayKey: '2026-11-03', censusReadFollowingToday: false,
+  planDayStartsAt: DAY_START, planDayKey: '2026-11-03', censusAt: null, sincePlanDays: (span) => dayStart(span - 1),
   autoAccept: true, acceptsAllowed: 3, activeRequestEdges: 0, ...over,
 });
 
@@ -80,7 +84,7 @@ describe('the followers head (L)', () => {
 });
 
 describe('the following check (G)', () => {
-  const due = { followingResidual: 2 };
+  const due = { followingResidual: 2, lastHeaderAt: NOW - 1 };
 
   test('never at launch, never in a later check, never under Boost', () => {
     expect(decideStep('following', inputs({ ...due, mode: 'launch' }))).toMatchObject({ run: false, why: 'mode' });
@@ -88,15 +92,68 @@ describe('the following check (G)', () => {
     expect(decideStep('following', inputs({ ...due, light: true }))).toMatchObject({ run: false, why: 'boost' });
   });
 
-  test('a session runs it on a non-zero residual, at most once per plan-day, unless a census read the list today', () => {
+  test('a session runs it on a non-zero residual when no whole read or failure holds it', () => {
     expect(decideStep('following', inputs(due))).toMatchObject({ run: true });
-    expect(decideStep('following', inputs({ followingResidual: -1 }))).toMatchObject({ run: true });
-    expect(decideStep('following', inputs())).toMatchObject({ run: false, why: 'not-needed' });
-    const checked = state({ following: { checkedAt: DAY_START, count: 10, complete: true } });
-    expect(decideStep('following', inputs({ ...due, state: checked }))).toMatchObject({ run: false, why: 'fresh' });
-    expect(decideStep('following', inputs({ ...due, censusReadFollowingToday: true }))).toMatchObject({ run: false, why: 'fresh' });
+    expect(decideStep('following', inputs({ followingResidual: -1, lastHeaderAt: NOW - 1 }))).toMatchObject({ run: true });
+    expect(decideStep('following', inputs({ lastHeaderAt: NOW - 1 }))).toMatchObject({ run: false, why: 'not-needed' });
     expect(decideStep('following', inputs({ ...due, budget: { profiles: 1, notifications: 1, pages: 5, followingPages: 0 } })))
       .toMatchObject({ run: false, why: 'no-budget' });
+  });
+
+  const read = (checkedAt: number) => state({ following: { checkedAt, count: 10, complete: true } });
+  const failed = (failedAt: number, failures: number, over: Partial<ReopenState> = {}) =>
+    state({ followingAttempt: { failedAt, failures, reason: 'shape-mismatch' }, ...over });
+  const g = (over: Partial<StepInputs>) => decideStep('following', inputs({ ...due, ...over }));
+
+  // The monthly sweep's spacing N and the first retry wait R (kernel dials; 30 and 3 at the time of writing).
+  const N = BOUNDS_REENTRY.FOLLOWING_SPACING_PLAN_DAYS;
+  const R = BOUNDS_REENTRY.FOLLOWING_RETRY_PLAN_DAYS;
+
+  test('a sweep holds the next one for the spacing: today and the plan-days before it, a month in all', () => {
+    expect(g({ state: read(DAY_START) })).toMatchObject({ run: false, why: 'fresh' });
+    expect(g({ state: read(dayStart(1) + 1) })).toMatchObject({ run: false, why: 'fresh' });
+    expect(g({ state: read(dayStart(N - 1)) })).toMatchObject({ run: false, why: 'fresh' });
+    expect(g({ state: read(dayStart(N - 1) - 1) })).toMatchObject({ run: true });
+  });
+
+  test('a complete census sweeps the list too and holds the next sweep the same way', () => {
+    expect(g({ censusAt: dayStart(1) })).toMatchObject({ run: false, why: 'fresh' });
+    expect(g({ censusAt: dayStart(N - 1) - 1 })).toMatchObject({ run: true });
+    expect(g({ censusAt: dayStart(N + 9), state: read(dayStart(1)) })).toMatchObject({ run: false, why: 'fresh' });
+  });
+
+  test('failed sweeps back off: R plan-days after the first, doubling, never past the spacing', () => {
+    const old = read(dayStart(2 * N));
+    expect(g({ state: failed(NOW - 1, 1, old) })).toMatchObject({ run: false, why: 'fresh' });
+    expect(g({ state: failed(dayStart(R - 1), 1, old) })).toMatchObject({ run: false, why: 'fresh' });
+    expect(g({ state: failed(dayStart(R - 1) - 1, 1, old) })).toMatchObject({ run: true });
+    expect(g({ state: failed(dayStart(2 * R - 1), 2, old) })).toMatchObject({ run: false, why: 'fresh' });
+    expect(g({ state: failed(dayStart(2 * R - 1) - 1, 2, old) })).toMatchObject({ run: true });
+    expect(g({ state: failed(dayStart(N - 1), 9, old) })).toMatchObject({ run: false, why: 'fresh' });
+    expect(g({ state: failed(dayStart(N - 1) - 1, 9, old) })).toMatchObject({ run: true });
+  });
+
+  test('a failure before any sweep still backs off; the residual decides only once nothing holds', () => {
+    expect(g({ state: failed(dayStart(1), 1) })).toMatchObject({ run: false, why: 'fresh' });
+    expect(decideStep('following', inputs({ state: failed(dayStart(N), 1), lastHeaderAt: NOW - 1 }))).toMatchObject({ run: false, why: 'not-needed' });
+  });
+
+  test('a sweep newer than the failure lifts the back-off; the spacing then decides', () => {
+    expect(g({ state: failed(dayStart(N + 10), 9), censusAt: dayStart(N + 5) })).toMatchObject({ run: true });
+    expect(g({ state: failed(dayStart(N - 10), 9), censusAt: dayStart(N - 15) })).toMatchObject({ run: false, why: 'fresh' });
+  });
+
+  test('it waits for a fresh own header (its coverage is judged against it); nothing is asked meanwhile', () => {
+    expect(g({ lastHeaderAt: null })).toMatchObject({ run: false, why: 'no-header' });
+    expect(g({ lastHeaderAt: NOW - SPACING })).toMatchObject({ run: false, why: 'no-header' });
+    expect(g({ lastHeaderAt: NOW - SPACING + 1 })).toMatchObject({ run: true });
+  });
+
+  test('a stamp later than the clock allows holds nothing (a clock set back never blocks the read for days)', () => {
+    expect(g({ state: read(NOW + TOL + 1) })).toMatchObject({ run: true });
+    expect(g({ censusAt: NOW + TOL + 1 })).toMatchObject({ run: true });
+    expect(g({ state: failed(NOW + TOL + 1, 4) })).toMatchObject({ run: true });
+    expect(g({ state: read(NOW + TOL) })).toMatchObject({ run: false, why: 'fresh' });
   });
 });
 

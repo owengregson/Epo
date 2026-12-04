@@ -62,6 +62,12 @@ describe('vetoKey names the first unexplained cursor-like root key', () => {
     expect(read({ users, has_more: false, ...extra }).continuation).toEqual({ kind: 'end', evidence: 'flags-false', vetoKey: key });
   });
 
+  test('the following-list keys seen live since 2026-11-04 are explained: a zero hidden count vetoes nothing', () => {
+    const page = { users, has_more: false, big_list: false, page_size: 0, status: 'ok',
+      should_limit_list_of_followings: false, hidden_following_account_count: 0 };
+    expect(read(page).continuation).toEqual({ kind: 'end', evidence: 'flags-false' });
+  });
+
   test('explained and declared keys never veto, nor do plain flags and empty containers', () => {
     const page = { users, has_more: false, page_size: 50, status: 'ok', follow_ranking_token: 'tok', groups: [],
       friend_requests: {}, is_new: false, extra: { deeply: { nested: { end_cursor: 'x' } } } };

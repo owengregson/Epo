@@ -255,6 +255,6 @@ export interface PrunePlan {
   cleanupToday(now: number): { readonly done: number; readonly limit: number };
   /** How long a complete census stays fresh (the plan's patience wait). */
   censusFreshMs(): number;
-  censusBounds?(now: number, header: { followers: number | null }): { followers: number; following: number; walkMax: number };
+  censusBounds?(now: number, header: { followers: number | null; following?: number | null }): { followers: number; following: number; walkMax: number };
   dayWindow(now: number): { readonly startsAt: number; readonly endsAt: number };
 }

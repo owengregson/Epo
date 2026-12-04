@@ -22,8 +22,8 @@ function rig(options: { alternative?: boolean; follows?: number } = {}) {
   };
   target('a', 0);
   if (options.alternative) target('b', 1);
-  const queue = (pk: string, source: string, following = 1100) => {
-    observe(pk, { followers: 1000, following });
+  const queue = (pk: string, source: string, following = 4400) => {
+    observe(pk, { followers: 4000, following });
     store.upsertFollowRecord(rec({ accountPk: pk, targetPk: source, score: 1 }));
   };
   for (let i = 0; i < (options.follows ?? 4); i++) queue(`a${i}`, 'a');
@@ -53,7 +53,7 @@ function rig(options: { alternative?: boolean; follows?: number } = {}) {
   const engine = new Engine(testDeps({ store, clock, pacing, frontier, churn, acquisition, enricher, chain, scanner,
     settings: { ...DEFAULT_SETTINGS, lowWaterCandidates: 2 },
     delays: new DelayManager({ clock, sleep: sleep.fn }) }));
-  const prospect = (pk: string, source: string, fields: AccountFields = { followers: 1000, following: 1100 }) => {
+  const prospect = (pk: string, source: string, fields: AccountFields = { followers: 4000, following: 4400 }) => {
     observe(pk);
     store.observeEdge(pk, source, 'follows', true, clock.now());
     enricher.profiles.set(pk, { pk, fields });
@@ -88,7 +88,7 @@ test('a stocked source prepares a reserve while old good follows continue betwee
 
 test('weak queued records do not make the read source stocked or block its next enrichment', async () => {
   const h = rig({ alternative: true });
-  for (let i = 0; i < 10; i++) h.queue(`weak-${i}`, 'b', 695);
+  for (let i = 0; i < 10; i++) h.queue(`weak-${i}`, 'b', 2780);
   h.prospect('better', 'b');
   await h.engine.stepOnce(); await h.engine.stepOnce();
   await h.engine.stepOnce(); await h.engine.stepOnce();
@@ -137,7 +137,7 @@ test('a sole source can refill after its queue drops below readiness despite a d
 test('one fallback profile can leave preparation pending, but the next tick acts before trying another', async () => {
   const h = rig();
   h.prospect('tiny', 'me', { followers: 10, following: 11 });
-  h.prospect('hub', 'me', { followers: 1000, following: 1100 });
+  h.prospect('hub', 'me', { followers: 4000, following: 4400 });
   // Preserve list insertion order to exercise the non-qualifying first unit.
   expect(await h.engine.stepOnce()).toBe('idle');
   expect(h.enricher.calls).toEqual([['tiny']]);
@@ -215,18 +215,13 @@ test('a complete failed profile slice still reaches the existing recovery backof
   expect(h.store.getTarget('a')?.status).toBe('active');
 });
 
-test.each(['no reads', 'paused', 'invalid anchors'] as const)('%s prevents reserve traffic while existing permitted actions remain', async (reason) => {
+test.each(['no reads', 'paused'] as const)('%s prevents reserve traffic while existing permitted actions remain', async (reason) => {
   const h = rig({ alternative: true });
   h.frontier.refreshQuality();
   if (reason === 'no reads') h.pacing.exploreLeft = 0;
   if (reason === 'paused') h.pacing.pausedActivities.add('exploration');
-  if (reason === 'invalid anchors') {
-    // A deliberate audience edit invalidates the original cohort; it cannot lower its own bar.
-    const raw = JSON.parse(h.store.getSourceFrontierState()!);
-    for (const anchor of raw.quality.anchors) anchor.followers = 0;
-    h.store.setSourceFrontierState(JSON.stringify(raw));
-  }
-  expect(await h.engine.stepOnce()).toBe(reason === 'invalid anchors' ? 'idle' : 'acted');
+  // (Since 2026-12-01 the floor is the owner's setting: anchors made ineligible by an audience edit no longer block.)
+  expect(await h.engine.stepOnce()).toBe('acted');
   expect(h.engine.status().currentTargetPk).toBe('a');
   expect(h.acquisition.calls).toEqual([]);
   expect(h.enricher.calls).toEqual([]);

@@ -566,26 +566,34 @@ test('an UNBOUNDED census reports no total (honest indeterminate progress)', asy
   expect(reports.every((r) => r.total === undefined)).toBe(true);
 });
 
-test('the FOLLOWING walk asks for the deterministic order; its end probe asks in the plain form', async () => {
-  // Live 2026-09-20: the default following order is re-ranked per request (each
-  // page carries a fresh `follow_ranking_token`), so offset paging repeated 405
-  // of 3,447 rows and never returned 404 accounts. `order=date_followed_earliest`
-  // answers the WHOLE list at once, ignoring `max_id` — so the past-the-end
-  // probe must NOT carry it, or it re-downloads the entire list to learn nothing.
+// 2026-12-01: Instagram answers the fixed order empty and the web has no sort, so the following list is read as a
+// SWEEP (surface decl): the plain, re-ranked pages by offset, ended at the server's word, never probed. A sweep
+// names follows; it never proves the list whole, so it reports no walk drift and completes nothing.
+test('the FOLLOWING walk sweeps the plain list: no order, no end probe, no walk drift, never complete', async () => {
   const h = harness([
-    okEnv(followersBody(['11', '12', '13'], null, false)),
-    okEnv(followersBody([], null, false)),
+    okEnv(followersBody(['11', '12'], '2', true)),
+    okEnv(followersBody(['13'], null, false)), // the server says the end: taken at its word
+    okEnv(followersBody(['99'], null, false)), // a probe would ask this; it must not
   ]);
-  const result = await h.walker.walkAll({
-    pk: '42',
-    which: 'following',
-    onObservation: () => {},
-    sentinel: new FakeSentinel() as unknown as Sentinel,
-  });
-  expect(result).toMatchObject({ complete: true, endConfirmed: true, pks: ['11', '12', '13'] });
-  expect(h.scripts[0]).toContain('order=date_followed_earliest');
-  expect(h.scripts[1]).not.toContain('order=');
-  expect(h.scripts[1]).toContain('max_id');
+  const reported = jest.spyOn(reader, 'report');
+  const result = await h.walker.walkAll({ ...baseArgs, which: 'following' });
+  expect(result).toMatchObject({ complete: false, endConfirmed: false, reason: 'no-more-pages', stopDetail: 'unverified-end' });
+  expect([...result.pks].sort()).toEqual(['11', '12', '13']);
+  expect(h.scripts).toHaveLength(2);
+  expect(h.scripts.join(' ')).not.toContain('order=');
+  expect(h.scripts[1]).toContain('"2"');
+  expect(reported.mock.calls.filter(([sig]) => sig.path === '(walk)')).toEqual([]);
+  reported.mockRestore();
+});
+
+test('an EMPTY following page ends the sweep with no rows, no probe and no drift (the 2026-11-13 shape)', async () => {
+  const h = harness([okEnv(followersBody([], null, false)), okEnv(followersBody(['1'], null, false))]);
+  const reported = jest.spyOn(reader, 'report');
+  const result = await h.walker.walkAll({ ...baseArgs, which: 'following' });
+  expect(result).toMatchObject({ complete: false, endConfirmed: false, reason: 'no-more-pages', stopDetail: 'unverified-end', pks: [] });
+  expect(h.scripts).toHaveLength(1);
+  expect(reported.mock.calls.filter(([sig]) => sig.path === '(walk)')).toEqual([]);
+  reported.mockRestore();
 });
 
 test('the FOLLOWERS walk carries no order parameter', async () => {

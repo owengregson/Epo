@@ -154,7 +154,7 @@ export interface IgSurface {
    */
   listEndProbeCursor(rowsFetched: number): string;
   /** How each list is requested: page by page, or the whole list in one response. */
-  listForm(which: 'followers' | 'following'): 'paged' | 'whole-list';
+  listForm(which: 'followers' | 'following'): 'paged' | 'whole-list' | 'sweep';
   /** A list cursor's form: a row offset, or opaque. */
   listCursorForm(cursor: string): 'offset' | 'opaque';
 

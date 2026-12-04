@@ -171,15 +171,13 @@ export const SURFACE_2026_08_12: IgSurface = {
   extractMutationVerdict,
   mutationRefusalSignatures: MUTATION_REFUSAL_SIGNATURES,
 
-  // FOLLOWING is read in a FIXED order: Instagram re-ranks the default order on
-  // every request (each page carries a fresh `follow_ranking_token`), so offset
-  // paging repeated 405 of 3,447 rows and never returned 404 accounts (live
-  // 2026-09-20). The ordered form answers the WHOLE list and ignores `max_id` —
-  // so the past-the-end probe asks in the plain form, where an offset past the
-  // end is empty, instead of downloading the entire list again.
+  // FOLLOWING carries the FIXED order only in the `whole-list` form: the default order is re-ranked per request
+  // (offset paging repeated 405 of 3,447 rows and missed 404, live 2026-09-20), while the ordered form answered the
+  // WHOLE list and ignored `max_id` — until 2026-11-13, when it began answering empty. As a `sweep` (the declared
+  // form since 2026-12-01) every page is the plain form; the end probe is always plain.
   listPageScript: (pk, which, maxId, endProbe = false, abortMs = TAB.FETCH_ABORT_MS): string =>
     envelopeFetchScript(abortMs,
-      `'${PATHS.friendshipsList}' + encodeURIComponent(${JSON.stringify(pk)}) + '/${which}/?count=${LIST_PAGE_COUNT}${which === 'following' && !endProbe ? FOLLOWING_LIST_ORDER : ''}'` +
+      `'${PATHS.friendshipsList}' + encodeURIComponent(${JSON.stringify(pk)}) + '/${which}/?count=${LIST_PAGE_COUNT}${which === 'following' && !endProbe && CONTINUATION.composedForm.following === 'whole-list' ? FOLLOWING_LIST_ORDER : ''}'` +
         (maxId === null
           ? ''
           : ` + '&max_id=' + encodeURIComponent(${JSON.stringify(maxId)})`),

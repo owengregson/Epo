@@ -33,7 +33,20 @@ test('absent until written; a written state reads back exactly', () => {
   expect(s.reopen.get()).toEqual(FULL);
 });
 
+test('the following back-off (2026-11-30) reads back exactly, and documents written before it still read', () => {
+  const failed: ReopenState = { ...FULL, followingAttempt: { failedAt: 1_020, failures: 2, reason: 'shape-mismatch' } };
+  s.reopen.set(failed);
+  expect(s.reopen.get()).toEqual(failed);
+  s.reopen.set({ ...FULL, followingAttempt: null });
+  expect(s.reopen.get()?.followingAttempt).toBeNull();
+  // Every stored document predates the key: it must not read as absent (a first-run sweep would follow).
+  s.reopen.setRaw(JSON.stringify(FULL));
+  expect(s.reopen.get()).toEqual(FULL);
+  expect(errors).toEqual([]);
+});
+
 test.each([
+  ['a bad following back-off', JSON.stringify({ ...FULL, followingAttempt: { failedAt: 1, failures: 'x', reason: 'r' } })],
   ['not JSON', '{nope'],
   ['a future version', JSON.stringify({ ...FULL, v: 2 })],
   ['a bad frontier', JSON.stringify({ ...FULL, head: { ...FULL.head, rowsPerPage: 'many' } })],

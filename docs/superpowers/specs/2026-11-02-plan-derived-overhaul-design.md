@@ -1733,7 +1733,7 @@ consistency (store-only)`. Modes: **launch** (passive, before Start), **session*
 | H | consume an own-header observation made since `launchAt` (the landing); else land via the injected `land()` port, then at most one own-profile visit (`use: 'catch-up'`) | one own-profile visit iff `stale(lastHeader.at)` (`use: 'check'`) | never | launch: as launch; session: **runs** (feeds the ceiling) |
 | N | iff stale; **no accepts, no panel** | iff stale; accepts and panel per §9.4 | iff stale; accepts per §9.4 | runs (accepts only if the pref is on) |
 | L | iff (header this sweep ∧ `R⁺ > 0`) ∨ `feed.gap` ∨ no frontier | same | only if this sweep's N recorded a gap | deferred (frontier kept) |
-| G | **never** (the lead's launch list; owner Q38) | iff the following residual since `following.checkedAt` is non-zero ∧ no census read the following list this plan-day ∧ the census term's following share is unspent (`use: 'check'`) | never | deferred |
+| G | **never** (the lead's launch list; owner Q38) | iff the following residual since `following.checkedAt` is non-zero ∧ no whole read (G's or a census's) in the last `FOLLOWING_SPACING_PLAN_DAYS` plan-days ∧ no failed G within its back-off ∧ the own header is fresh ∧ the census term's following share is unspent (`use: 'check'`) — amended 2026-11-30, ADR 0213 (was: no census read the following list this plan-day) | never | deferred |
 | consistency | always | always | always | always |
 
 `planSweep` is pure and decides one step at a time (L's inputs exist only after H and N wrote their facts). Each step's

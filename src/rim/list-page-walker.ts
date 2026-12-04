@@ -55,7 +55,7 @@ export interface ListPageWalkerDeps {
 export type { WalkArgs, WalkResult } from './list-walk-types';
 
 /** The walk's own verdicts on a list (the page's drift reaches the sink with its read). */
-const WALK_DRIFT: ReadonlySet<StopDetail> = new Set(['cursor-veto', 'end-claim-false', 'no-continuation-evidence']);
+const walkDrift = (d: StopDetail): d is 'cursor-veto' | 'end-claim-false' | 'no-continuation-evidence' => d === 'cursor-veto' || d === 'end-claim-false' || d === 'no-continuation-evidence';
 
 import type { WalkArgs, WalkResult } from './list-walk-types';
 
@@ -237,11 +237,11 @@ export class ListPageWalker {
       if (step.act === 'stop') {
         reason = step.reason;
         stopDetail = step.detail;
-        logger.warn('rim.list-page-walker: the list cannot be read to its end, stopping walk', {
+        logger.warn('rim.list-page-walker: the walk stopped short of a verified end', {
           pk, which, pages, observed: observed.size, stopDetail,
         });
         // The page's own drift reached the sink with its read; the walk's verdicts are reported here.
-        if (WALK_DRIFT.has(stopDetail)) this.reader.report({ endpoint, cls: stopDetail, path: '(walk)', detail: { pages } }, now);
+        if (walkDrift(stopDetail)) this.reader.report({ endpoint, cls: stopDetail, path: '(walk)', detail: { pages } }, now);
         break;
       }
       if (state.probing && step.act === 'continue') {

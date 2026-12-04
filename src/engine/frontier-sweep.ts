@@ -13,7 +13,7 @@ import type { FeedWatermark, ReopenState, SweepMode } from '../store/repos/reope
 import type { Observation } from '../store/types';
 import * as log from '../utils/logger';
 import type { FollowbackAccepted, FollowbackEvent } from './followback-types';
-import { decideStep, type StepDecision, type StepInputs, type SweepStepId } from './sweep-plan';
+import { afterFollowing, decideStep, type StepDecision, type StepInputs, type SweepStepId } from './sweep-plan';
 
 /** The plan at the sweep's start, as the sweep reads it. */
 export interface SweepPlanView {
@@ -27,6 +27,8 @@ export interface SweepPlanView {
   acceptsAllowed(pending: number): number;
   readonly planDayKey: string;
   readonly planDayStartsAt: number;
+  /** The instant the last `span` plan-days began, today included, through the same day clock as `planDayKey`. */
+  sincePlanDays(span: number): number;
 }
 
 /** The counts a sweep window summarizes (the store computes them). */
@@ -47,14 +49,13 @@ export interface SweepFacts {
   persist(s: ReopenState): void;
   ensureBaseline(at: number): void;
   lastHeaderAt(): number | null;
-  /** The last verified-complete followers census, and the earliest a never-seen follower can have arrived. */
+  /** The last verified-complete census (both lists read whole), and the earliest a never-seen follower can have arrived. */
   censusAt(): number | null;
   gainFloor(at: number): number;
   /** Followers identified since the frontier, and the header's gains they leave unexplained (only with a header). */
   headNeed(frontierAt: number | null, withHeader: boolean): { identifiedSinceFrontier: number; unexplainedGains: number };
   /** The following count's change since `since` that Epo's writes do not explain (signed). */
   followingResidual(since: number | null): number;
-  censusReadFollowingSince(t: number): boolean;
   activeRequests(): readonly string[];
   endRequest(pk: string, at: number): void;
   tally(from: number, to: number): SweepTally;
@@ -165,7 +166,7 @@ export class FrontierSweep {
         need: { ...need, rowsPerPage: pass.state.head?.rowsPerPage ?? null, pagesAvailable: budget.pages },
         followingResidual: facts.followingResidual(pass.state.following?.checkedAt ?? null),
         planDayStartsAt: plan.planDayStartsAt, planDayKey: plan.planDayKey,
-        censusReadFollowingToday: facts.censusReadFollowingSince(plan.planDayStartsAt),
+        censusAt: facts.censusAt(), sincePlanDays: (span) => plan.sincePlanDays(span),
         // The pending count is the panel's own rows (the accept loop ends with them), so the plan's caps alone bound it.
         autoAccept: this.p.autoAccept(), acceptsAllowed: plan.acceptsAllowed(Number.POSITIVE_INFINITY), activeRequestEdges: requests };
     };
@@ -233,11 +234,14 @@ export class FrontierSweep {
       }
       case 'following': {
         const res = await this.p.following({ ownPk: this.p.ownPk, signal });
+        // A whole read stamps the frontier; a failure that asked backs the next read off (spacing, durable).
+        const next = afterFollowing(pass.state, res, clock.now(), facts.censusAt());
+        if (next !== pass.state) persist(next);
         if (!res.ok) {
-          log.info('engine.frontier-sweep: the following check ended early', { reason: res.reason });
+          log.info('engine.frontier-sweep: the following check ended early', { reason: res.reason,
+            failuresInARow: next.followingAttempt?.failures ?? 0 });
           return { state: 'failed', why: res.reason === 'read-budget' ? 'read-budget' : 'unreadable' };
         }
-        persist({ ...pass.state, following: { checkedAt: clock.now(), count: res.count, complete: true, added: res.added } });
         pass.outsideEpo = res.added - res.removed;
         return { state: 'done', found: res.added + res.removed };
       }

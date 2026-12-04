@@ -33,6 +33,12 @@ export interface RequestsFrontier {
 /** The following check (step G): when the whole list was read, its count, and whether it was complete. */
 export interface FollowingFrontier { readonly checkedAt: number; readonly count: number; readonly complete: boolean; readonly added?: number }
 
+/**
+ * The failed following checks since the last whole read: when the last one failed, how many in a row, and why.
+ * It spaces the next ask (the back-off); a whole read clears it. `checkedAt` stays the last success.
+ */
+export interface FollowingAttempt { readonly failedAt: number; readonly failures: number; readonly reason: string }
+
 export interface SweepStamp { readonly id: number; readonly mode: SweepMode; readonly startedAt: number; readonly endedAt: number }
 
 /** `meta.reopen_state` (spec §16.3); one writer, the frontier sweep, per step after its facts commit. */
@@ -44,6 +50,8 @@ export interface ReopenState {
   readonly lastSweep: SweepStamp | null;
   readonly lastCatchUp: AwaySummary | null;
   readonly following: FollowingFrontier | null;
+  /** Absent in documents written before the back-off (2026-11-30): read as no failure. */
+  readonly followingAttempt?: FollowingAttempt | null;
 }
 
 /** How the repo reports a fault it recovers from (the facade logs it). */
@@ -75,6 +83,7 @@ const STATE = shape({
   lastSweep: orNull(shape({ id: num, mode: oneOf('launch', 'session', 'check'), startedAt: num, endedAt: num })),
   lastCatchUp: orNull(AWAY),
   following: orNull(shape({ checkedAt: num, count: num, complete: bool, added: (v) => v === undefined || num(v) })),
+  followingAttempt: (v) => v === undefined || orNull(shape({ failedAt: num, failures: num, reason: str }))(v),
 });
 const LEGACY_V1 = shape({ v: oneOf(1), lastActiveAt: orNull(num) });
 

@@ -105,14 +105,26 @@ export const CORPUS_NOVEL_KEYS: PathsByKind = {
   ],
 };
 
+/**
+ * Page keys seen live on both friendships lists since 2026-11-04 and in no committed corpus yet (always `false` / `0`,
+ * 2026-11-13 handoff): known, never read. A list ingest that captures them moves them into CORPUS_NOVEL_KEYS.
+ */
+export const OBSERVED_NOVEL_KEYS: PathsByKind = {
+  'followers-list': ['hidden_following_account_count', 'should_limit_list_of_followings'],
+};
+
 /** The feed's two sections share one story shape: a key seen in one is known in the other. */
 const bothSections = (keys: readonly string[]): string[] =>
   keys.flatMap((k) => (k.includes('.old_stories[]') ? [k, k.replace('.old_stories[]', '.new_stories[]')] : [k]));
 
-const known = (kind: EndpointKind, from: EndpointKind = kind): string[] =>
-  [...new Set([...bothSections(CORPUS_NOVEL_KEYS[from] ?? []), ...(EXPECTED_KEYS[kind] ?? [])])].sort();
+const known = (kind: EndpointKind, from: EndpointKind = kind): string[] => [...new Set([
+  ...bothSections(CORPUS_NOVEL_KEYS[from] ?? []), ...(OBSERVED_NOVEL_KEYS[from] ?? []), ...(EXPECTED_KEYS[kind] ?? []),
+])].sort();
 
-/** Never reported as new: the corpora's unknown keys plus the expected paths (the following list shares the followers page). */
+/**
+ * Never reported as new: the corpora's unknown keys, the keys observed live, and the expected paths (the following
+ * list shares the followers page).
+ */
 export const NOVELTY_BASELINE: PathsByKind = {
   'followers-list': known('followers-list'),
   'following-list': known('following-list', 'followers-list'),

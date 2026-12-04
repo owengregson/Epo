@@ -18,7 +18,7 @@ interface Row {
   continuation: Continuation;
   newRows: number;
   state: WalkCursorState;
-  form: 'paged' | 'whole-list';
+  form: 'paged' | 'whole-list' | 'sweep';
   want: StepDecision;
 }
 
@@ -49,6 +49,23 @@ const ROWS: Row[] = [
     newRows: 5, state: at('offset', true), form: 'paged', want: { act: 'stop', reason: 'shape-mismatch', detail: 'end-claim-false' } },
   { name: 'a whole-list probe page with new rows stops', continuation: next('50'),
     newRows: 5, state: at('none', true), form: 'whole-list', want: { act: 'stop', reason: 'shape-mismatch', detail: 'end-claim-false' } },
+  // 2026-11-13: the fixed-order following request answered a well-formed EMPTY page. Probing the plain form at
+  // offset 0 asks the head of the list, so an empty or refused probe there would have "confirmed" an empty list.
+  { name: 'an EMPTY whole-list page is no evidence: it stops and is never probed', continuation: FLAGS_FALSE,
+    newRows: 0, state: at('none'), form: 'whole-list', want: { act: 'stop', reason: 'shape-mismatch', detail: 'no-continuation-evidence' } },
+  { name: 'an empty whole-list page that still names a cursor stops all the same', continuation: next('50'),
+    newRows: 0, state: at('none'), form: 'whole-list', want: { act: 'stop', reason: 'shape-mismatch', detail: 'no-continuation-evidence' } },
+  { name: 'an empty whole-list page beside a veto key stops all the same', continuation: VETOED,
+    newRows: 0, state: at('none'), form: 'whole-list', want: { act: 'stop', reason: 'shape-mismatch', detail: 'no-continuation-evidence' } },
+  // 2026-12-01: the following list is a SWEEP — re-ranked per request, so its end can never be verified.
+  { name: 'a sweep follows the server cursor', continuation: next('50'),
+    newRows: 50, state: at('offset'), form: 'sweep', want: { act: 'continue', cursor: '50', form: 'offset' } },
+  { name: 'a sweep ends at the server end, unverified and never probed', continuation: FLAGS_FALSE,
+    newRows: 12, state: at('offset'), form: 'sweep', want: { act: 'stop', reason: 'no-more-pages', detail: 'unverified-end' } },
+  { name: 'an empty first sweep page ends the same way', continuation: FLAGS_FALSE,
+    newRows: 0, state: at('none'), form: 'sweep', want: { act: 'stop', reason: 'no-more-pages', detail: 'unverified-end' } },
+  { name: 'a drifted sweep page stops as drift', continuation: { kind: 'drift', reason: 'incomplete-stream' },
+    newRows: 3, state: at('offset'), form: 'sweep', want: { act: 'stop', reason: 'shape-mismatch', detail: 'incomplete-stream' } },
 ];
 
 describe('decideStep: the decision table', () => {
@@ -68,14 +85,14 @@ const caseArb = fc.record({
   continuation: continuationArb,
   newRows: fc.nat({ max: 60 }),
   state: fc.record({ lastForm: fc.constantFrom('none' as const, 'offset' as const, 'opaque' as const), probing: fc.boolean() }),
-  form: fc.constantFrom('paged' as const, 'whole-list' as const),
+  form: fc.constantFrom('paged' as const, 'whole-list' as const, 'sweep' as const),
   rows: fc.nat({ max: 10_000 }),
 });
 interface Case {
   continuation: Continuation;
   newRows: number;
   state: WalkCursorState;
-  form: 'paged' | 'whole-list';
+  form: 'paged' | 'whole-list' | 'sweep';
   rows: number;
 }
 const decide = (c: Case): StepDecision =>
@@ -107,11 +124,31 @@ describe('L-WALK', () => {
     }), RUNS);
   });
 
+  test('an empty whole-list page outside a probe never probes and never completes: it stops', () => {
+    fc.assert(fc.property(caseArb, (c) => c.form !== 'whole-list' || c.state.probing || c.newRows > 0
+      || decide(c).act === 'stop'), RUNS);
+  });
+
+  test('a whole-list walk completes only on a probe that followed a page with rows', () => {
+    // A whole-list probe is asked only after a page with rows, so its `rowsFetched` offset is past real rows.
+    fc.assert(fc.property(caseArb, (c) => {
+      const d = decide(c);
+      return c.form !== 'whole-list' || c.state.probing || d.act !== 'probe' || c.newRows > 0;
+    }), RUNS);
+  });
+
+  test('a sweep never probes and never completes: its end is the server word, nothing more', () => {
+    fc.assert(fc.property(caseArb, (c) => {
+      const d = decide(c);
+      return c.form !== 'sweep' || (d.act !== 'probe' && d.act !== 'complete');
+    }), RUNS);
+  });
+
   test('a continue always follows the server cursor, and never on a whole-list page outside a probe', () => {
     fc.assert(fc.property(caseArb, (c) => {
       const d = decide(c);
       if (d.act !== 'continue') return true;
-      return c.continuation.kind === 'next' && d.cursor === c.continuation.cursor && c.form === 'paged';
+      return c.continuation.kind === 'next' && d.cursor === c.continuation.cursor && c.form !== 'whole-list';
     }), RUNS);
   });
 });

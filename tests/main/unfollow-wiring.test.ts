@@ -102,7 +102,7 @@ test('quality-enabled production wiring lets the current-profile selector recons
   } });
   store.addTarget({ accountPk: 'source', source: 'seed', status: 'active', chainIndex: 0 });
   store.observe({ accountPk: 'a', observedAt: T0, source: 'profile',
-    fields: { username: 'alice', followers: 500, following: 550 } });
+    fields: { username: 'alice', followers: 6000, following: 6000, isPrivate: true, mutuals: 20 } }); // ideal: score 1
   store.upsertFollowRecord({ accountPk: 'a', targetPk: 'source', state: 'queued', retryCount: 0, score: 0 });
   frontier.refreshQuality();
   expect(churnFor(clock, frontier).nextDue(T0, 'follow')).toMatchObject({ accountPk: 'a', score: 1 });

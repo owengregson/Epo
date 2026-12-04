@@ -1,14 +1,17 @@
 import { type CandidateQualityConfig, evaluateQuality, scoreQueue, validQuality } from '@/engine/candidate-quality';
-import { type CandidateProfile, SCORER_DEFAULTS, type ScorerConfig } from '@/engine/scorer';
+import { type CandidateProfile, SCORER_DEFAULTS, type ScorerConfig, scoreCandidate } from '@/engine/scorer';
 import { SourceFrontier } from '@/engine/source-frontier';
 import { FakeClock } from '@/governors/clock';
 import type { KnowledgeStore } from '@/store/knowledge-store';
 import type { FollowRecord } from '@/store/types';
 import { openTestStore } from '../kit/store';
 
-const STRONG: CandidateProfile = { followers: 1000, following: 1100, mutuals: 20 };
-const ORDINARY: CandidateProfile = { followers: 1000, following: 1100, mutuals: 0 };
-const WEAK: CandidateProfile = { followers: 1000, following: 700, mutuals: 0 };
+// Strong > ordinary with five shared followers > ordinary (at or above the default floor) > weak (below it).
+const STRONG: CandidateProfile = { followers: 6000, following: 6000, mutuals: 20 };
+const ORDINARY: CandidateProfile = { followers: 4000, following: 4400, mutuals: 0 };
+const WEAK: CandidateProfile = { followers: 4000, following: 2800, mutuals: 0 };
+/** A profile's score under the default scorer: the floors below are these, not literals. */
+const S = (p: CandidateProfile): number => scoreCandidate(p, SCORER_DEFAULTS).score;
 let store: KnowledgeStore;
 let clock: FakeClock;
 let frontier: SourceFrontier;
@@ -52,10 +55,10 @@ const pick = (): FollowRecord | null => frontier.pickQueued(queued());
 const consume = (r: FollowRecord): void => store.upsertFollowRecord({ ...r, state: 'pending_followback', followedAt: clock.now() });
 
 test('a weak low-use source cannot replace a strong incumbent on the exploration opportunity', () => {
-  batch('incumbent', 5); batch('weak', 10, ORDINARY);
+  batch('incumbent', 5); batch('weak', 10, WEAK);
   for (let i = 0; i < 4; i++) frontier.noteFollow('incumbent');
   frontier.refreshQuality();
-  expect(frontier.qualityView().floor).toBe(2.5);
+  expect(frontier.qualityView().floor).toBe(SCORER_DEFAULTS.bandEdgeScore);
   expect(frontier.qualityView().qualifiedSources).toEqual(['incumbent']);
   expect(pick()?.targetPk).toBe('incumbent');
 });
@@ -74,7 +77,7 @@ test('a handoff requires exactly K matching candidates and explicit preparation 
 });
 
 test('the cohort latch survives drain and restart, and depletion never lowers the floor', () => {
-  const strong = batch('incumbent', 5); batch('weak', 10, ORDINARY);
+  const strong = batch('incumbent', 5); batch('weak', 10, WEAK);
   frontier.refreshQuality();
   const anchors = frontier.snapshot().quality?.anchors;
   for (let i = 0; i < strong.length; i++) {
@@ -82,7 +85,7 @@ test('the cohort latch survives drain and restart, and depletion never lowers th
     consume(strong[i]);
     frontier.refreshQuality();
     frontier = new SourceFrontier({ store, clock, quality });
-    expect(frontier.qualityView().floor).toBe(2.5);
+    expect(frontier.qualityView().floor).toBe(SCORER_DEFAULTS.bandEdgeScore);
     expect(frontier.qualityView().qualifiedSources).toEqual(['incumbent']);
     expect(frontier.snapshot().quality?.anchors).toEqual(anchors);
   }
@@ -91,7 +94,7 @@ test('the cohort latch survives drain and restart, and depletion never lowers th
   expect(queued()).toHaveLength(10);
 });
 
-test('an isolated outlier cannot prove readiness or raise a complete ordinary cohort to its score', () => {
+test('an isolated outlier cannot prove readiness; a complete ordinary cohort can', () => {
   batch('outlier', 1);
   for (let i = 0; i < 10; i++) candidate(`tail-${i}`, 'outlier', WEAK);
   frontier.refreshQuality();
@@ -99,26 +102,27 @@ test('an isolated outlier cannot prove readiness or raise a complete ordinary co
   expect(pick()).toBeNull();
   batch('ordinary', 5, ORDINARY);
   frontier.refreshQuality();
-  expect(frontier.qualityView().floor).toBe(1);
+  expect(frontier.qualityView().floor).toBe(SCORER_DEFAULTS.bandEdgeScore);
   expect(frontier.qualityView().qualifiedSources).toEqual(['ordinary']);
   expect(pick()?.targetPk).toBe('ordinary');
 });
 
-test('cohort quality comes from its Kth candidate, not one unusually strong member or the average', () => {
-  batch('outlier', 4); candidate('weakest', 'outlier', ORDINARY);
+test('readiness needs K candidates at or above the floor: four strong members and one weak one are not ready', () => {
+  batch('outlier', 4); candidate('weakest', 'outlier', WEAK);
   batch('consistent', 5, { ...ORDINARY, mutuals: 5 });
   frontier.refreshQuality();
-  expect(frontier.qualityView().floor).toBe(1.75);
+  expect(frontier.qualityView().floor).toBe(SCORER_DEFAULTS.bandEdgeScore);
   expect(frontier.qualityView().qualifiedSources).toEqual(['consistent']);
   expect(frontier.goodQueuedCount('outlier')).toBe(4);
   expect(pick()?.targetPk).toBe('consistent');
 });
 
-test('the strongest complete cohort sets the benchmark independently of weak tails', () => {
+test('the anchors come from the strongest complete cohort, and weak tails never count toward readiness', () => {
   batch('strong', 5); batch('ordinary', 10, ORDINARY);
   for (let i = 0; i < 30; i++) candidate(`tail-${i}`, 'strong', WEAK);
   frontier.refreshQuality();
-  expect(frontier.qualityView().floor).toBe(2.5);
+  expect(frontier.qualityView().floor).toBe(SCORER_DEFAULTS.bandEdgeScore);
+  expect(frontier.snapshot().quality?.anchors).toEqual(Array.from({ length: 5 }, () => ({ ...STRONG, ratio: 1 })));
   expect(frontier.snapshot().quality?.anchors).toHaveLength(5);
   expect(frontier.goodQueuedCount('strong')).toBe(5);
 });
@@ -129,7 +133,8 @@ test('current profiles replace stale queue scores when counting and selecting ca
   for (const r of weak) store.upsertFollowRecord({ ...r, score: 1000 });
   frontier.refreshQuality();
   expect(frontier.qualityView().qualifiedSources).toEqual(['strong']);
-  expect(pick()).toMatchObject({ targetPk: 'strong', score: 2.5 });
+  expect(pick()).toMatchObject({ targetPk: 'strong' });
+  expect(pick()?.score).toBeCloseTo(S(STRONG), 9);
   expect(store.getFollowRecord(strong[0].accountPk)?.score).toBe(0);
 });
 
@@ -182,7 +187,7 @@ test('a candidate that becomes verified after preparation cannot pass selection 
     fields: { isVerified: true } });
   expect(frontier.allowsFollow(records[0])).toBe(false);
   expect(pick()).toBeNull();
-  expect(frontier.qualityView().floor).toBe(2.5);
+  expect(frontier.qualityView().floor).toBe(SCORER_DEFAULTS.bandEdgeScore);
 });
 
 test.each(['parked', 'journal', 'requester'] as const)('%s candidates cannot complete readiness', (block) => {
@@ -200,30 +205,17 @@ test.each(['parked', 'journal', 'requester'] as const)('%s candidates cannot com
   expect(pick()).toBeNull();
 });
 
-test('frozen anchor features rescale with settings; live anchor deterioration cannot lower the benchmark', () => {
-  const records = batch('strong', 5); batch('ordinary', 5, ORDINARY);
+test('the first cohort stays frozen as features, but neither its decline nor a weight change moves the floor', () => {
+  const records = batch('strong', 5);
   frontier.refreshQuality();
   clock.advance(1);
   for (const r of records) store.observe({ accountPk: r.accountPk, observedAt: clock.now(), source: 'profile', fields: WEAK });
-  expect(frontier.qualityView().floor).toBe(2.5);
-  expect(pick()).toBeNull();
+  expect(frontier.qualityView().floor).toBe(SCORER_DEFAULTS.bandEdgeScore);
+  expect(pick()).toBeNull(); // the declined profiles now score below the floor
   scorer = { ...scorer, mutualWeight: 0 };
   frontier.refreshQuality();
-  expect(frontier.qualityView().floor).toBe(1);
-  expect(pick()?.targetPk).toBe('ordinary');
-  expect(frontier.snapshot().quality?.anchors).toEqual(Array.from({ length: 5 }, () => ({ ...STRONG, ratio: 1.1 })));
-});
-
-test('settings that invalidate anchors require an explicit reset instead of silently preparing a weaker cohort', () => {
-  batch('original', 5);
-  frontier.refreshQuality();
-  const anchors = frontier.snapshot().quality?.anchors;
-  scorer = { ...scorer, minFollowers: 2000 };
-  batch('replacement', 5, { followers: 3000, following: 3300, mutuals: 0 });
-  frontier.refreshQuality();
-  expect(frontier.qualityView()).toMatchObject({ needsReset: true, floor: null });
-  expect(frontier.snapshot().quality?.anchors).toEqual(anchors);
-  expect(pick()).toBeNull();
+  expect(frontier.qualityView().floor).toBe(SCORER_DEFAULTS.bandEdgeScore);
+  expect(frontier.snapshot().quality?.anchors).toEqual(Array.from({ length: 5 }, () => ({ ...STRONG, ratio: 1 })));
 });
 
 test('quality evaluation, status and picking are pure until explicit preparation persists admission', () => {
@@ -231,7 +223,7 @@ test('quality evaluation, status and picking are pure until explicit preparation
   const before = store.getSourceFrontierState();
   const recordsBefore = queued();
   const projected = evaluateQuality(store, null, quality, clock.now());
-  expect(projected.view.floor).toBe(2.5);
+  expect(projected.view.floor).toBe(SCORER_DEFAULTS.bandEdgeScore);
   expect(validQuality(projected.next)).toBe(true);
   frontier.qualityView(); frontier.goodQueuedCount('source');
   expect(pick()).toBeNull();
@@ -252,4 +244,41 @@ test('a zero configured plan admits nothing even with a retained qualified cohor
   expect(frontier.allowsFollow(queued()[0])).toBe(false);
   expect(pick()).toBeNull();
   expect(queued()).toHaveLength(5);
+});
+
+describe('the floor is the owner\'s "lowest score worth following" setting (2026-12-01, ADR 0216)', () => {
+  test('a strong first cohort does not raise the floor: acceptable sources qualify beside it', () => {
+    batch('strong', 5); batch('ordinary', 5, ORDINARY);
+    frontier.refreshQuality();
+    expect(frontier.qualityView()).toMatchObject({ floor: SCORER_DEFAULTS.bandEdgeScore, needsReset: false });
+    expect(frontier.qualityView().qualifiedSources).toEqual(['ordinary', 'strong']);
+  });
+
+  test('a source of below-floor candidates still never qualifies', () => {
+    batch('strong', 5); batch('weak', 10, WEAK);
+    frontier.refreshQuality();
+    expect(S(WEAK)).toBeLessThan(SCORER_DEFAULTS.bandEdgeScore);
+    expect(frontier.qualityView().qualifiedSources).toEqual(['strong']);
+    expect(frontier.goodQueuedCount('weak')).toBe(0);
+  });
+
+  test('raising the setting raises the floor at once; picks then skip what fell below it', () => {
+    batch('ordinary', 5, ORDINARY);
+    frontier.refreshQuality();
+    expect(pick()?.targetPk).toBe('ordinary');
+    scorer = { ...scorer, bandEdgeScore: S(ORDINARY) + 0.01 };
+    frontier.refreshQuality();
+    expect(frontier.qualityView().floor).toBeCloseTo(S(ORDINARY) + 0.01, 9);
+    expect(pick()).toBeNull();
+  });
+
+  test('settings that make the first cohort ineligible no longer stop all follows behind a reset', () => {
+    batch('original', 5);
+    frontier.refreshQuality();
+    scorer = { ...scorer, minFollowers: 7000 };
+    batch('replacement', 5, { followers: 8000, following: 8800, mutuals: 0 });
+    frontier.refreshQuality();
+    expect(frontier.qualityView()).toMatchObject({ needsReset: false, floor: SCORER_DEFAULTS.bandEdgeScore });
+    expect(pick()?.targetPk).toBe('replacement');
+  });
 });
