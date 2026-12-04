@@ -1,6 +1,6 @@
 {
   "name": "epo",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "Epo — a reliable, safe, observable Instagram growth engine built on a local event-sourced knowledge graph.",
   "main": "dist/main/main.js",
   "type": "commonjs",

@@ -1,14 +1,11 @@
-<!-- v4.0.0 -->
+<!-- v4.1.0 -->
 
-- Epo now builds a day plan that drives sessions, action spacing, browsing
-  pauses and Boost, with shared limits across the whole day.
-- Choose your routine in Easy settings, or inspect and adjust it in Advanced.
-  Existing settings, account protections and Instagram sessions carry forward.
-- A redesigned Live view, session schedule, sidebar and Prune page make the
-  current plan and next action easier to understand.
-- Returning to Epo catches up on account activity and reconciles uncertain
-  actions before continuing, with fresh profile and protection checks before acting.
-- Epo prepares new sources while continuing with good candidates already found,
-  and keeps its saved quality standard when switching sources.
-- Instagram loading and parsing recover more reliably from slow page resources
-  and supported response changes, with clearer status when a load fails.
+- Pruning works again. Instagram stopped answering the sorted request Epo used to read the accounts you
+  follow, which kept Prune paused. A scan now reads that list page by page before you prune, and a row
+  missing from it is never taken as an unfollow.
+- Epo refreshes the list of accounts you follow once a month instead of about once a day, so it asks Instagram for
+  far less. Every unfollow is still confirmed on the profile before Epo acts.
+- New candidates are scored on account size (best near 6,000 followers and 6,000 following), on following
+  one to two times as many accounts as follow them, on being private, and on shared followers. Accounts
+  below "Lowest score worth following" (0.6 by default, in Advanced settings) are skipped.
+- The stage tabs at the top of the window now span its full width.
