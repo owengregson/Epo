@@ -73,6 +73,9 @@ export function applyProtectionOp(p: ProtectionSettings, op: ProtectionOp, now: 
       };
     }
     case 'protect-rule':
+      if (op.rule === 'wordKeep') {
+        return { protection: { ...p, wordKeep: op.value }, inverse: [{ op: 'protect-rule', rule: 'wordKeep', value: p.wordKeep }], adjustments: [] };
+      }
       return op.rule === 'keepVerified'
         ? { protection: { ...p, keepVerified: op.value }, inverse: [{ op: 'protect-rule', rule: 'keepVerified', value: p.keepVerified }], adjustments: [] }
         : { protection: { ...p, wordMatch: op.value }, inverse: [{ op: 'protect-rule', rule: 'wordMatch', value: p.wordMatch }], adjustments: [] };

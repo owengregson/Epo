@@ -31,7 +31,7 @@ let rev: number;
 beforeEach(() => {
   store = memoryStore({ rng: PLAN_TEST_RNG });
   store.setOwnPk('me');
-  rules = { accounts: [], words: [{ text: 'cafe', addedAt: 0 }], wordMatch: 'anywhere', keepVerified: false };
+  rules = { accounts: [], words: [{ text: 'cafe', addedAt: 0 }], wordMatch: 'anywhere', wordKeep: 'always', keepVerified: false };
   rev = 1;
 });
 afterEach(() => store.close());

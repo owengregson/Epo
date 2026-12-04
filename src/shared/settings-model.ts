@@ -22,10 +22,16 @@ export interface KeepWord {
   readonly addedAt: number;
 }
 
+/** When a bio keyword keeps an account: always, or only while it follows back (owner, 2026-12-03). */
+export const WORD_KEEPS = ['always', 'followers'] as const;
+export type WordKeep = (typeof WORD_KEEPS)[number];
+
 export interface ProtectionSettings {
   readonly accounts: readonly ProtectedAccount[];
   readonly words: readonly KeepWord[];
   readonly wordMatch: 'anywhere' | 'whole-word';
+  /** A file without it reads the default, 'always' (the rule before the choice existed). */
+  readonly wordKeep: WordKeep;
   readonly keepVerified: boolean;
 }
 

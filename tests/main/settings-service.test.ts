@@ -91,7 +91,17 @@ test('a system-only op from the user is refused with a view', () => {
 test('protection compiles with the new predicate: a bio word protects everyone, not only follow-backs', () => {
   const { svc } = service();
   svc.apply([{ op: 'word-add', texts: ['Café'] }], 'user');
-  expect(protectionVerdict({ pk: '7', username: 'stranger', bio: 'CAFE owner', isVerified: false }, svc.protection()))
+  const stranger = { pk: '7', username: 'stranger', bio: 'CAFE owner', isVerified: false, followsBack: false };
+  expect(protectionVerdict(stranger, svc.protection())).toEqual({ kind: 'protected', by: 'bio-word', match: 'cafe' });
+});
+
+test('the keyword choice reaches the index: "only if they follow you back" sets a non-follower\'s bio aside', () => {
+  const { svc } = service();
+  svc.apply([{ op: 'word-add', texts: ['Café'] }, { op: 'protect-rule', rule: 'wordKeep', value: 'followers' }], 'user');
+  expect(svc.view().protection.wordKeep).toBe('followers');
+  const person = { pk: '7', username: 'stranger', bio: 'CAFE owner', isVerified: false };
+  expect(protectionVerdict({ ...person, followsBack: false }, svc.protection())).toEqual({ kind: 'clear' });
+  expect(protectionVerdict({ ...person, followsBack: true }, svc.protection()))
     .toEqual({ kind: 'protected', by: 'bio-word', match: 'cafe' });
 });
 

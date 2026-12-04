@@ -1,11 +1,12 @@
 /**
  * The protection predicate (spec §7.3): its truth table, and law L-PROT —
  * monotone in entries, words and rules; folding finds every match today's
- * lowercase substring test finds; no follow-back field on the subject.
+ * lowercase substring test finds; follow-back is read only by a followers-only
+ * keyword (`wordKeep: 'followers'`, ADR 0214 amendment 2026-12-03).
  */
 
 import fc from 'fast-check';
-import type { ProtectedAccount, ProtectionSettings } from '@/shared/settings-model';
+import { type ProtectedAccount, type ProtectionSettings, WORD_KEEPS, type WordKeep } from '@/shared/settings-model';
 import {
   compileProtection, foldText, normalizeHandle, type ProtectionSubject, type ProtectionVerdict, protectionVerdict,
 } from '@/shared/unfollow-protection';
@@ -15,10 +16,10 @@ const account = (over: Partial<ProtectedAccount>): ProtectedAccount => ({
   pk: null, username: '', linkedAt: null, formerUsernames: [], addedAt: 0, source: 'you', valid: true, ...over,
 });
 const settings = (over: Partial<ProtectionSettings> = {}): ProtectionSettings => ({
-  accounts: [], words: [], wordMatch: 'anywhere', keepVerified: false, ...over,
+  accounts: [], words: [], wordMatch: 'anywhere', wordKeep: 'always', keepVerified: false, ...over,
 });
 const subject = (over: Partial<ProtectionSubject> = {}): ProtectionSubject => ({
-  pk: '100', username: 'jane', bio: '', isVerified: false, ...over,
+  pk: '100', username: 'jane', bio: '', isVerified: false, followsBack: undefined, ...over,
 });
 const verdict = (s: Partial<ProtectionSubject>, p: Partial<ProtectionSettings>, state = 'ready' as const) =>
   protectionVerdict(subject(s), compileProtection(settings(p), state, 1));
@@ -68,6 +69,24 @@ describe('truth table', () => {
     expect(verdict({ isVerified: undefined }, {})).toEqual({ kind: 'clear' });
   });
 
+  test('"only if they follow you back": a word keeps a follower or an unread follow-back, never a non-follower', () => {
+    const words = [{ text: 'shop', addedAt: 0 }];
+    const only = { words, wordKeep: 'followers' } as const;
+    const shop = { kind: 'protected', by: 'bio-word', match: 'shop' };
+    expect(verdict({ bio: 'my shop', followsBack: true }, only)).toEqual(shop);
+    expect(verdict({ bio: 'my shop', followsBack: undefined }, only)).toEqual(shop);
+    expect(verdict({ bio: 'my shop', followsBack: false }, only)).toEqual({ kind: 'clear' });
+    // An unread bio waits only while the word could keep them.
+    expect(verdict({ bio: undefined, followsBack: true }, only)).toEqual({ kind: 'unknown', missing: 'bio' });
+    expect(verdict({ bio: undefined, followsBack: false }, only)).toEqual({ kind: 'clear' });
+    // "Always" keeps a non-follower; people and verified accounts are kept under either choice.
+    expect(verdict({ bio: 'my shop', followsBack: false }, { words })).toEqual(shop);
+    expect(verdict({ followsBack: false }, { ...only, accounts: [account({ pk: '100' })] }))
+      .toEqual({ kind: 'protected', by: 'account', match: '100' });
+    expect(verdict({ isVerified: true, followsBack: false }, { ...only, keepVerified: true }))
+      .toEqual({ kind: 'protected', by: 'verified', match: 'verified' });
+  });
+
   test('precedence: protected beats unknown, account beats verified beats bio', () => {
     const words = [{ text: 'shop', addedAt: 0 }];
     expect(verdict({ isVerified: true, bio: undefined }, { keepVerified: true, words }).kind).toBe('protected');
@@ -103,18 +122,21 @@ const settingsArb = fc.record({
   accounts: fc.array(accountArb, { maxLength: 3 }),
   words: fc.array(text(4).map((t) => ({ text: t, addedAt: 0 })), { maxLength: 3 }),
   wordMatch: fc.constantFrom<'anywhere' | 'whole-word'>('anywhere', 'whole-word'),
+  wordKeep: fc.constantFrom<WordKeep>(...WORD_KEEPS),
   keepVerified: fc.boolean(),
 });
 const subjectArb = fc.record({
   pk: pkArb, username: fc.option(handle, { nil: null }),
   bio: fc.option(text(12), { nil: undefined }), isVerified: fc.option(fc.boolean(), { nil: undefined }),
+  followsBack: fc.option(fc.boolean(), { nil: undefined }),
 });
-/** One addition: an entry, a word, the verified rule, or the wider word match. */
+/** One addition: an entry, a word, the verified rule, the wider word match, or keywords that keep always. */
 const additionArb = fc.oneof(
   accountArb.map((a) => (p: ProtectionSettings): ProtectionSettings => ({ ...p, accounts: [...p.accounts, a] })),
   text(4).map((t) => (p: ProtectionSettings): ProtectionSettings => ({ ...p, words: [...p.words, { text: t, addedAt: 0 }] })),
   fc.constant((p: ProtectionSettings): ProtectionSettings => ({ ...p, keepVerified: true })),
   fc.constant((p: ProtectionSettings): ProtectionSettings => ({ ...p, wordMatch: 'anywhere' })),
+  fc.constant((p: ProtectionSettings): ProtectionSettings => ({ ...p, wordKeep: 'always' })),
 );
 const holds = (v: ProtectionVerdict): boolean => v.kind === 'protected' || v.kind === 'unknown';
 
@@ -137,7 +159,22 @@ test("L-PROT: folding finds every match today's lowercase substring test finds",
   }), { numRuns: 1000 });
 });
 
-test('L-PROT: the subject carries no follow-back field', () => {
-  const fields: Record<keyof ProtectionSubject, true> = { pk: true, username: true, bio: true, isVerified: true };
-  expect(Object.keys(fields).sort()).toEqual(['bio', 'isVerified', 'pk', 'username']);
+test('L-PROT: follow-back changes a verdict only under a followers-only keyword, and never past an entry or verified', () => {
+  fc.assert(fc.property(settingsArb, subjectArb, (p, s) => {
+    const idx = compileProtection(p, 'ready', 1);
+    const at = (followsBack: boolean | undefined) => protectionVerdict({ ...s, followsBack }, idx);
+    const [yes, no, unread] = [at(true), at(false), at(undefined)];
+    // An unread follow-back judges as a follower: the rule fails closed.
+    expect(unread).toEqual(yes);
+    if (p.wordKeep === 'always') expect(no).toEqual(yes);
+    // Not following back can only set a keyword aside: it never protects more.
+    if (no.kind === 'protected') expect(yes).toEqual(no);
+    if (holds(no)) expect(holds(yes)).toBe(true);
+    if (yes.kind === 'protected' && yes.by !== 'bio-word') expect(no).toEqual(yes);
+  }), { numRuns: 500 });
+});
+
+test('L-PROT: the subject carries follow-back as its only relationship field', () => {
+  const fields: Record<keyof ProtectionSubject, true> = { pk: true, username: true, bio: true, isVerified: true, followsBack: true };
+  expect(Object.keys(fields).sort()).toEqual(['bio', 'followsBack', 'isVerified', 'pk', 'username']);
 });

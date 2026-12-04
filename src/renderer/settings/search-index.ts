@@ -30,6 +30,7 @@ export const ROWS: ReadonlyArray<SearchTarget & { readonly title: string; readon
   { section: 'protection', row: 'protection.words', title: 'Bio keywords', words: 'keywords keep words bio words phrase' },
   { section: 'protection', row: 'protection.verified', title: 'Keep verified accounts', words: 'verified badge blue check creators brands' },
   { section: 'protection', row: 'protect:wordMatch', title: 'Keyword matching', words: 'whole words anywhere match' },
+  { section: 'protection', row: 'protect:wordKeep', title: 'When bio keywords keep someone', words: 'keywords follow back followers always non followers unfollow' },
   { section: 'protection', row: 'protection.state', title: 'Protection list', words: 'review restored protection state' },
   { section: 'boost', row: 'boost.hours', title: 'Boost length', words: 'boost default length hours' },
   { section: 'boost', row: 'boost.acceptRequests', title: 'Keep accepting follow requests during Boost', words: 'boost requests' },

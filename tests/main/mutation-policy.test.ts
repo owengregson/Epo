@@ -124,7 +124,7 @@ test('unknown reciprocity blocks removal; a newly observed mutual is re-held by 
 
 test('bio words protect at the click whether or not they follow back; without them a non-follower goes', async () => {
   queued({ followedBackAt: clock.now() - 1000, holdUntil: clock.now() - 1 });
-  protection = compileProtection({ accounts: [], words: [{ text: ' ARTIST ', addedAt: 0 }], wordMatch: 'anywhere',
+  protection = compileProtection({ accounts: [], words: [{ text: ' ARTIST ', addedAt: 0 }], wordMatch: 'anywhere', wordKeep: 'always',
     keepVerified: false }, 'ready', 1);
   const kept = { verdict: { kind: 'protected', by: 'bio-word', match: 'artist' } };
   reciprocal = true;
@@ -227,7 +227,7 @@ test.each(['word', 'verified-rule', 'paused'] as const)('a %s protection change 
   const p = policy();
   await p.prepareProfile('alice', 'a', 'unfollow');
   protection = compileProtection({ accounts: [], words: change === 'word' ? [{ text: 'ceramic', addedAt: clock.now() }] : [],
-    wordMatch: 'anywhere', keepVerified: change === 'verified-rule' }, change === 'paused' ? 'needs-review' : 'ready', 2);
+    wordMatch: 'anywhere', wordKeep: 'always', keepVerified: change === 'verified-rule' }, change === 'paused' ? 'needs-review' : 'ready', 2);
   const verdict = change === 'word' ? { kind: 'protected', by: 'bio-word', match: 'ceramic' }
     : change === 'verified-rule' ? { kind: 'protection-unknown', missing: 'verified' }
       : { kind: 'protection-paused', state: 'needs-review' };
@@ -263,7 +263,7 @@ test('the returned guard keeps enforcing protection after the initial dispatch',
   const guard = await p.prepareProfile('alice', 'a', 'unfollow');
   await p.beforeMutation();
   protection = compileProtection({ accounts: [], words: [{ text: 'ceramic', addedAt: clock.now() }],
-    wordMatch: 'anywhere', keepVerified: false }, 'ready', 2);
+    wordMatch: 'anywhere', wordKeep: 'always', keepVerified: false }, 'ready', 2);
   expect(guard).toThrow(expect.objectContaining({ verdict: { kind: 'protected', by: 'bio-word', match: 'ceramic' } }));
   expect(visit).toHaveBeenCalledTimes(1);
 });

@@ -3,6 +3,8 @@
  * always kept, and a live summary from the facts. An unknown count shows "—" with the reason, never 0.
  */
 import type { JSX } from 'preact';
+import { WORD_KEEPS } from '@/shared/settings-model';
+import { ChoiceRow } from '../advanced/FineTune';
 import { PROTECTION_COPY } from '../copy/fields';
 import { Sub, SwitchRow } from '../fields/controls';
 import { PeopleList } from '../fields/PeopleList';
@@ -41,6 +43,15 @@ export function ProtectionSection({ s }: SectionProps): JSX.Element {
       <Sub>{PROTECTION_COPY.words}</Sub>
       <WordChips s={s} />
       <p class="set-sec__hint">{view.protection.wordMatch === 'whole-word' ? PROTECTION_COPY.wordHintWhole : PROTECTION_COPY.wordHint}</p>
+      <ChoiceRow
+        s={s}
+        k="protect:wordKeep"
+        label={PROTECTION_COPY.keep}
+        items={WORD_KEEPS}
+        selected={view.protection.wordKeep}
+        render={(w) => (w === 'always' ? PROTECTION_COPY.keepAlways : PROTECTION_COPY.keepFollowers)}
+        ops={(w) => [{ op: 'protect-rule', rule: 'wordKeep', value: w }]}
+      />
       <SwitchRow
         label={PROTECTION_COPY.verified}
         help={PROTECTION_COPY.verifiedHelp}
@@ -51,7 +62,9 @@ export function ProtectionSection({ s }: SectionProps): JSX.Element {
         dataRow="protection.verified"
       />
       <p class="set-sec__hint">{PROTECTION_COPY.alsoKept}</p>
-      <p class="set-sec__hint">{PROTECTION_COPY.ownFollow}</p>
+      <p class="set-sec__hint">
+        {s.c.value('protect:wordKeep', view.protection.wordKeep) === 'followers' ? PROTECTION_COPY.ownFollowFollowers : PROTECTION_COPY.ownFollow}
+      </p>
     </>
   );
 }

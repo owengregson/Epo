@@ -20,8 +20,10 @@ type Settings = Pick<SettingsService, 'view' | 'protection'>;
 
 /** What the rules cover, whatever the review state: the facts are how the review is made. */
 const asReady = (idx: ProtectionIndex): ProtectionIndex => ({ ...idx, state: 'ready' });
-const subjectOf = (r: { pk: string; username: string | null; bio: string | null; isVerified: boolean | null }): ProtectionSubject =>
-  ({ pk: r.pk, username: r.username, bio: r.bio ?? undefined, isVerified: r.isVerified ?? undefined });
+/** Follow-back as selection reads it: an active follower edge (a missing one is not a follower here either). */
+const subjectOf = (r: { pk: string; username: string | null; bio: string | null; isVerified: boolean | null;
+  followsUs: boolean | null }): ProtectionSubject =>
+  ({ pk: r.pk, username: r.username, bio: r.bio ?? undefined, isVerified: r.isVerified ?? undefined, followsBack: r.followsUs === true });
 
 /** The protection counts over the followed accounts, and each listed entry's standing in the store. */
 export function protectionFactsOf(graph: BuiltGraph, accounts: readonly ProtectedAccount[], index: ProtectionIndex): ProtectionFacts {
@@ -37,8 +39,10 @@ export function protectionFactsOf(graph: BuiltGraph, accounts: readonly Protecte
     else if (v.by === 'verified') byRule.verified += 1;
     else if (v.by === 'bio-word') byRule.bioWord += 1;
   }
-  const byWord = Object.fromEntries(index.words.map((w) => [w,
-    rows.filter((r) => r.bio !== null && matchedWord(r.bio, { words: [w], wordMatch: index.wordMatch }) !== null).length]));
+  // A chip counts the accounts its word keeps: under 'followers' (ADR 0214 amendment 2026-12-03) followers only.
+  const keepsRow = (r: FollowingRow): boolean => index.wordKeep === 'always' || r.followsUs === true;
+  const byWord = Object.fromEntries(index.words.map((w) => [w, rows.filter((r) => keepsRow(r) && r.bio !== null
+    && matchedWord(r.bio, { words: [w], wordMatch: index.wordMatch }) !== null).length]));
   const following = new Map(rows.map((r) => [r.pk, r]));
   const entries = Object.fromEntries(accounts.map((a) => {
     const pk = a.valid ? (a.pk ?? graph.store.pkByUsername(a.username)) : null;
@@ -62,7 +66,7 @@ function censusOf(graph: BuiltGraph, index: ProtectionIndex): NonNullable<Settin
   const protectedAmong = snap.remaining.filter(({ pk, username }) => {
     const a = graph.store.getAccount(pk);
     return protectionVerdict(subjectOf({ pk, username: username ?? a?.username ?? null, bio: a?.bio ?? null,
-      isVerified: a?.isVerified ?? null }), ready).kind === 'protected';
+      isVerified: a?.isVerified ?? null, followsUs: graph.store.followsOwn(pk) ?? null }), ready).kind === 'protected';
   }).length;
   return { at: snap.at, candidates: snap.candidateCount, protectedAmong, verifiedComplete: true,
     tooLarge: censusFollowerPages(snap.following, BOUNDS_REENTRY.MIN_ROWS_PER_PAGE) > CENSUS_POLICY.maxWalkPages };
@@ -94,7 +98,7 @@ export function settingsFactsSource(graph: () => BuiltGraph | null, settings: ()
       if (handle === '') return { kind: 'ok', rows: [] };
       const ready = asReady(settings().protection());
       const rows = g.store.protectionFacts.suggest(g.ownPk, handle, scope, SETTINGS_POLICY.FACTS.SUGGEST_LIMIT)
-        .map(({ bio, ...r }) => ({ ...r, protected: protectionVerdict(subjectOf({ ...r, bio }), ready).kind === 'protected' }));
+        .map(({ bio, ...r }) => ({ ...r, protected: protectionVerdict(subjectOf({ ...r, bio, followsUs: r.followsYou }), ready).kind === 'protected' }));
       return { kind: 'ok', rows };
     },
     kept(page: number): KeptPageResult {

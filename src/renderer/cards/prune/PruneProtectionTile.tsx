@@ -22,6 +22,7 @@ export function PruneProtectionTile(): JSX.Element {
           <>
             <p class="num">{fill(PRUNE_COPY.protectionLine, { a: p.accounts.length, w: p.words.length })}</p>
             {p.keepVerified ? <p class="hint">{PRUNE_COPY.protectionVerified}</p> : null}
+            {p.wordKeep === 'followers' && p.words.length > 0 ? <p class="hint">{PRUNE_COPY.protectionWordsFollowers}</p> : null}
             <p class="hint">{PRUNE_COPY.protectionNever}</p>
           </>
         )}

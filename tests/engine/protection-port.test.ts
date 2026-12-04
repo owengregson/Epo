@@ -35,7 +35,7 @@ test('a 23-hour plan-day (DST) scales the re-check by its own length', () => {
 test('the index is live: a change behind the provider is seen on the next call', () => {
   let rev = 1;
   const port = createProtectionPort({
-    index: () => compileProtection({ accounts: [], words: [], wordMatch: 'anywhere', keepVerified: rev > 1 }, 'ready', rev),
+    index: () => compileProtection({ accounts: [], words: [], wordMatch: 'anywhere', wordKeep: 'always', keepVerified: rev > 1 }, 'ready', rev),
     clock: new FakeClock(T0), dayClock: fixedDays(MS_PER_DAY),
   });
   expect(port.index().keepVerified).toBe(false);
@@ -46,5 +46,6 @@ test('the index is live: a change behind the provider is seen on the next call',
 test('an unconfigured rig protects no one and pauses nothing', () => {
   const idx = unconfiguredProtection(new FakeClock(T0)).index();
   expect(idx.state).toBe('ready');
-  expect(protectionVerdict({ pk: '1', username: 'a', bio: undefined, isVerified: undefined }, idx)).toEqual({ kind: 'clear' });
+  expect(protectionVerdict({ pk: '1', username: 'a', bio: undefined, isVerified: undefined, followsBack: undefined }, idx))
+    .toEqual({ kind: 'clear' });
 });

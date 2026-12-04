@@ -13,7 +13,7 @@ import { compileProtection } from '@/shared/unfollow-protection';
 
 /** A live protection index a test edits in place, behind a real port on local-midnight plan-days. */
 export class ProtectionRig {
-  settings: ProtectionSettings = { accounts: [], words: [], wordMatch: 'anywhere', keepVerified: false };
+  settings: ProtectionSettings = { accounts: [], words: [], wordMatch: 'anywhere', wordKeep: 'always', keepVerified: false };
   state: ProtectionState = 'ready';
   rev = 1;
   readonly port: ProtectionPort;
@@ -30,6 +30,8 @@ export class ProtectionRig {
   }
   words(...texts: string[]): this { return this.edit({ words: texts.map((text) => ({ text, addedAt: 0 })) }); }
   verified(on = true): this { return this.edit({ keepVerified: on }); }
+  /** When a bio word keeps someone: always, or only while they follow back. */
+  wordKeep(keep: ProtectionSettings['wordKeep']): this { return this.edit({ wordKeep: keep }); }
   account(pk: string, username: string): this {
     return this.edit({ accounts: [...this.settings.accounts,
       { pk, username, linkedAt: 1, formerUsernames: [], addedAt: 1, source: 'you', valid: true }] });

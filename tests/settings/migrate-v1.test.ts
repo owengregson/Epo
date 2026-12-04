@@ -215,7 +215,7 @@ describe('L-MIG', () => {
         if (!before) return;
         const d = doc(v1({ pruneWhitelist: whitelist, pruneBioFilterWords: words }));
         const idx = compileProtection(d.protection, 'ready', 1);
-        expect(protectionVerdict({ ...s, isVerified: false }, idx).kind).toBe('protected');
+        expect(protectionVerdict({ ...s, isVerified: false, followsBack: false }, idx).kind).toBe('protected');
       }), { numRuns: 500 });
   });
 

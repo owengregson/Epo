@@ -16,10 +16,19 @@ test('a well-formed document round-trips with nothing dropped', () => {
     overrides: { 'pace.hourlyCap': { value: 18, setAt: 5, basis: 22 } },
     protection: {
       accounts: [{ pk: '9', username: 'jane', linkedAt: 4, formerUsernames: ['jan'], addedAt: 3, source: 'you', valid: true }],
-      words: [{ text: 'shop', addedAt: 2 }], wordMatch: 'whole-word', keepVerified: false,
+      words: [{ text: 'shop', addedAt: 2 }], wordMatch: 'whole-word', wordKeep: 'followers', keepVerified: false,
     },
   };
   expect(coerceDoc(doc)).toEqual({ value: doc, dropped: 0 });
+});
+
+test('a file from before the keyword choice reads "always" with nothing dropped, so protection stays ready', () => {
+  const { wordKeep: _absent, ...older } = DEFAULT_DOC.protection;
+  const c = coerceDoc({ ...DEFAULT_DOC, protection: { ...older, words: [{ text: 'shop', addedAt: 2 }] } });
+  expect(c.value.protection.wordKeep).toBe('always');
+  expect(c.dropped).toBe(0);
+  const garbage = coerceDoc({ ...DEFAULT_DOC, protection: { ...DEFAULT_DOC.protection, wordKeep: 'sometimes' } });
+  expect(garbage).toMatchObject({ value: { protection: { wordKeep: 'always' } }, dropped: 1 });
 });
 
 test('coercion never throws, whatever arrives', () => {

@@ -8,7 +8,7 @@ import {
   type ProtectionIndex, type ProtectionSubject, type ProtectionVerdict, protectionVerdict,
 } from '../shared/unfollow-protection';
 import type { KnowledgeStore } from '../store/knowledge-store';
-import type { AccountState, FollowRecord, KeptReason, Observation } from '../store/types';
+import type { FollowRecord, KeptReason, Observation } from '../store/types';
 import type { ProtectionPort } from './protection-port';
 import { type AnnotatedCandidate, annotateCandidate, type PruneSubject } from './prune-candidate';
 
@@ -23,22 +23,34 @@ export interface KeptStamp {
   readonly recheckAt: number | null; readonly checks: number;
 }
 
+/** What a stored subject reads: the folded account row and the graph's follower edge. */
+export type SubjectStore = Pick<KnowledgeStore, 'getAccount' | 'followsOwn'>;
+
 /** The store slice the gate reads and writes. */
-export type KeptStore = Pick<KnowledgeStore, 'getAccount' | 'followRecords'>;
+export type KeptStore = SubjectStore & Pick<KnowledgeStore, 'followRecords'>;
 
 const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 const flag = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined);
 
-/** The subject as the store holds it: selection makes no visit, and a stale matching bio still protects. */
-export function storedSubject(store: { getAccount(pk: string): AccountState | null }, pk: string): ProtectionSubject {
+/**
+ * The subject as the store holds it: selection makes no visit, and a stale matching bio still protects a
+ * follower. Follow-back is the graph's active edge; a record it sets aside goes on to the click, which judges
+ * the fresh flag.
+ */
+export function storedSubject(store: SubjectStore, pk: string): ProtectionSubject {
   const a = store.getAccount(pk);
-  return { pk, username: text(a?.username) ?? null, bio: text(a?.bio), isVerified: flag(a?.isVerified) };
+  return { pk, username: text(a?.username) ?? null, bio: text(a?.bio), isVerified: flag(a?.isVerified),
+    followsBack: store.followsOwn(pk) };
 }
 
-/** The subject from THIS observation's own fields: the folded row would hide a bio the body no longer carries. */
-export function freshSubject(obs: Observation, visitedUsername: string): ProtectionSubject {
+/**
+ * The subject from THIS observation's own fields and this visit's follow-back flag (null: unread): the folded
+ * row would hide a bio the body no longer carries.
+ */
+export function freshSubject(obs: Observation, visitedUsername: string, followsUs: boolean | null): ProtectionSubject {
   const f = obs.fields;
-  return { pk: obs.accountPk, username: text(f.username) ?? visitedUsername, bio: text(f.bio), isVerified: flag(f.isVerified) };
+  return { pk: obs.accountPk, username: text(f.username) ?? visitedUsername, bio: text(f.bio), isVerified: flag(f.isVerified),
+    followsBack: followsUs ?? undefined };
 }
 
 const KEYS = new WeakMap<ProtectionIndex, string>();
@@ -47,7 +59,7 @@ const KEYS = new WeakMap<ProtectionIndex, string>();
 export function protectionKey(idx: ProtectionIndex): string {
   let key = KEYS.get(idx);
   if (key === undefined) {
-    key = JSON.stringify([idx.state, [...idx.pks].sort(), [...idx.usernames].sort(), idx.words, idx.wordMatch, idx.keepVerified]);
+    key = JSON.stringify([idx.state, [...idx.pks].sort(), [...idx.usernames].sort(), idx.words, idx.wordMatch, idx.wordKeep, idx.keepVerified]);
     KEYS.set(idx, key);
   }
   return key;
@@ -59,21 +71,19 @@ export function ignoringPause(idx: ProtectionIndex): ProtectionIndex {
 }
 
 /** The selection-time verdict over stored facts. */
-export function selectionVerdict(
-  store: { getAccount(pk: string): AccountState | null }, pk: string, idx: ProtectionIndex,
-): ProtectionVerdict {
+export function selectionVerdict(store: SubjectStore, pk: string, idx: ProtectionIndex): ProtectionVerdict {
   return protectionVerdict(storedSubject(store, pk), idx);
 }
 
 /** The census rows no rule protects: what a run acts on and the counts show (a pause stops runs, not counts). */
-export function unprotectedRows<T extends PruneSubject>(store: { getAccount(pk: string): AccountState | null },
+export function unprotectedRows<T extends PruneSubject>(store: SubjectStore,
   idx: ProtectionIndex, rows: readonly T[]): T[] {
   const rules = ignoringPause(idx);
   return rows.filter((c) => selectionVerdict(store, c.pk, rules).kind !== 'protected');
 }
 
 /** The census rows annotated with their protection, rules alone (spec §7.8: "Show protected (N)"). */
-export function annotatedRows<T extends PruneSubject>(store: { getAccount(pk: string): AccountState | null },
+export function annotatedRows<T extends PruneSubject>(store: SubjectStore,
   idx: ProtectionIndex, rows: readonly T[]): AnnotatedCandidate<T>[] {
   const rules = ignoringPause(idx);
   return rows.map((c) => annotateCandidate(c, selectionVerdict(store, c.pk, rules)));

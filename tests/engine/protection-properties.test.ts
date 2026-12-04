@@ -2,7 +2,9 @@
  * Properties P-PROT-1…5 (spec §20.1, G4): no non-clear verdict ever yields an unfollow on P1–P7, P9,
  * P10; a protected or unknown head never blocks a queued follow; at most one visit per unreadable
  * record per re-check window; a paused index emits no unfollow while follows continue; mutuals kept
- * never queue P2. The fake click judges the fresh fields exactly as the click review does.
+ * never queue P2. The fake click judges the fresh fields and the visit's follow-back flag exactly as the click
+ * review does; the rules draw the keyword choice (always / only while they follow back) and the graph draws
+ * follower edges, so selection reads follow-back too.
  */
 import fc from 'fast-check';
 import { ChurnScheduler } from '@/engine/churn-scheduler';
@@ -16,6 +18,7 @@ import { calendarPlanDayClock } from '@/governors/plan-day-clock';
 import { RateGovernor } from '@/governors/rate-governor';
 import { keptRecheckPlanDays } from '@/kernel/derive-parks';
 import { type ClickVerdict, protectionClickVerdict } from '@/shared/click-verdict';
+import { WORD_KEEPS, type WordKeep } from '@/shared/settings-model';
 import { type ProtectionVerdict, protectionVerdict } from '@/shared/unfollow-protection';
 import type { KnowledgeStore } from '@/store/knowledge-store';
 import type { AccountFields, FollowState } from '@/store/types';
@@ -39,28 +42,31 @@ const rulesArb = fc.record({
   keepVerified: fc.boolean(),
   people: fc.subarray(PKS),
   paused: fc.constantFrom(false, false, false, true),
+  wordKeep: fc.constantFrom<WordKeep>(...WORD_KEEPS),
 });
-type Rules = { words: string[]; keepVerified: boolean; people: string[]; paused: boolean };
+type Rules = { words: string[]; keepVerified: boolean; people: string[]; paused: boolean; wordKeep?: WordKeep };
 
 function applyRules(rig: ProtectionRig, r: Rules): void {
   if (r.words.length > 0) rig.words(...r.words);
+  if (r.wordKeep !== undefined) rig.wordKeep(r.wordKeep);
   rig.verified(r.keepVerified);
   for (const pk of r.people) rig.account(pk, `user${pk}`);
   if (r.paused) rig.pause('needs-review');
 }
 
-/** The click review's protection steps over THIS body's fields (fail-closed when paused). */
-function clickVerdict(rig: ProtectionRig, pk: string, fields: Facts4, now: number): ClickVerdict | null {
+/** The click review's protection steps over THIS body's fields and follow-back flag (fail-closed when paused). */
+function clickVerdict(rig: ProtectionRig, pk: string, fields: Facts4, now: number, followsUs: boolean | null = null): ClickVerdict | null {
   const obs = { accountPk: pk, observedAt: now, source: 'profile' as const, fields: { username: `user${pk}`, ...fields } };
-  return protectionClickVerdict(protectionVerdict(freshSubject(obs, `user${pk}`), rig.port.index()));
+  return protectionClickVerdict(protectionVerdict(freshSubject(obs, `user${pk}`, followsUs), rig.port.index()));
 }
 
 const observe = (store: KnowledgeStore, pk: string, fields: Facts4): void =>
   store.observe({ accountPk: pk, observedAt: T0 - 1, source: 'profile', fields: { username: `user${pk}`, ...fields } });
 
 /** A churn over a protection rig whose fake click judges the fresh fields; records every press. */
-function churnRig(r: Rules, fresh: Map<string, Facts4>, rotateMutuals = true) {
+function churnRig(r: Rules, fresh: Map<string, Facts4>, rotateMutuals = true, followsUs = new Map<string, boolean | null>()) {
   const store = kitStore();
+  store.setOwnPk(OWN_PK);
   const clock = new FakeClock(T0);
   const rig = new ProtectionRig(clock);
   applyRules(rig, r);
@@ -73,7 +79,7 @@ function churnRig(r: Rules, fresh: Map<string, Facts4>, rotateMutuals = true) {
     const pk = username.slice('user'.length);
     const atSelection = selectionVerdict(store, pk, rig.port.index()).kind;
     if (atSelection === 'protected' || atSelection === 'paused') violations.push(`${pk} reached the click while ${atSelection}`);
-    const verdict = clickVerdict(rig, pk, fresh.get(pk) ?? {}, clock.now());
+    const verdict = clickVerdict(rig, pk, fresh.get(pk) ?? {}, clock.now(), followsUs.get(pk) ?? null);
     if (verdict !== null) return { status: 'reviewed', verdict };
     presses.push(pk);
     return { status: 'ok' };
@@ -94,6 +100,19 @@ const recordArb = fc.record({
   state: fc.constantFrom<FollowState>('pending_followback', 'followed_back', 'unfollow_queued', 'queued'),
   stored: factsArb,
   fresh: factsArb,
+  /** A follower edge in the graph (selection's follow-back) and the visit's own flag (the click's). */
+  follower: fc.boolean(),
+  followsUs: fc.constantFrom<boolean | null>(true, false, null),
+});
+
+test('under "only if they follow you back" the rig presses a non-follower whose bio matches (not vacuous)', async () => {
+  const fresh = new Map([['1', { bio: 'cafe owner', isVerified: false }]]);
+  const t = churnRig({ words: ['cafe'], keepVerified: false, people: [], paused: false, wordKeep: 'followers' }, fresh, true,
+    new Map([['1', false]]));
+  observe(t.store, '1', { bio: 'cafe owner', isVerified: false });
+  t.store.upsertFollowRecord({ accountPk: '1', targetPk: null, state: 'unfollow_queued', retryCount: 0, unfollowDueAt: T0 - 1 });
+  await t.step();
+  expect(t.presses).toEqual(['1']);
 });
 
 test('the rigs press what is clear (the properties below are not vacuous)', async () => {
@@ -107,23 +126,28 @@ test('the rigs press what is clear (the properties below are not vacuous)', asyn
 test('P-PROT-1 (P1–P4): nothing protected or paused reaches the click, and nothing non-clear is pressed', async () => {
   await fc.assert(fc.asyncProperty(rulesArb, fc.array(recordArb, { minLength: 1, maxLength: PKS.length }), async (rules, recs) => {
     const fresh = new Map(recs.map((x, i) => [PKS[i], x.fresh] as const));
-    const t = churnRig(rules, fresh);
+    const back = new Map(recs.map((x, i) => [PKS[i], x.followsUs] as const));
+    const t = churnRig(rules, fresh, true, back);
     recs.forEach((x, i) => {
       observe(t.store, PKS[i], x.stored);
+      if (x.follower) t.store.observeEdge(PKS[i], OWN_PK, 'follows', true, T0 - 1);
       t.store.upsertFollowRecord({ accountPk: PKS[i], targetPk: null, state: x.state, retryCount: 0, score: 1,
         followedAt: T0 - 2 * WAIT, holdUntil: T0 - 1, unfollowDueAt: T0 - 1 });
     });
     for (let i = 0; i < 2 * recs.length + 2; i++) { t.clock.advance(WAIT); await t.step(); }
     expect(t.violations).toEqual([]);
-    for (const pk of t.presses) expect(clickVerdict(t.rig, pk, fresh.get(pk) ?? {}, t.clock.now())).toBeNull();
+    for (const pk of t.presses) expect(clickVerdict(t.rig, pk, fresh.get(pk) ?? {}, t.clock.now(), back.get(pk) ?? null)).toBeNull();
     for (const [i, x] of recs.entries()) {
-      if (clickVerdict(t.rig, PKS[i], x.fresh, t.clock.now()) !== null) expect(t.store.getFollowRecord(PKS[i])?.state).not.toBe('unfollowed');
+      if (clickVerdict(t.rig, PKS[i], x.fresh, t.clock.now(), x.followsUs) !== null) {
+        expect(t.store.getFollowRecord(PKS[i])?.state).not.toBe('unfollowed');
+      }
     }
   }), { numRuns: 120 });
 });
 
 test('P-PROT-1 (P5–P7): a prune run and the woven feed press only what is clear at selection and at the click', async () => {
-  await fc.assert(fc.asyncProperty(rulesArb, fc.array(fc.record({ stored: factsArb, fresh: factsArb }), { minLength: 1, maxLength: PKS.length }),
+  const rowArb = fc.record({ stored: factsArb, fresh: factsArb, followsUs: fc.constantFrom<boolean | null>(true, false, null) });
+  await fc.assert(fc.asyncProperty(rulesArb, fc.array(rowArb, { minLength: 1, maxLength: PKS.length }),
     fc.boolean(), async (rules, rows, woven) => {
       const store = kitStore();
       store.setOwnPk(OWN_PK);
@@ -138,7 +162,8 @@ test('P-PROT-1 (P5–P7): a prune run and the woven feed press only what is clea
         const pk = username.slice('user'.length);
         const atSelection = selectionVerdict(store, pk, rig.port.index()).kind;
         expect(atSelection === 'protected' || atSelection === 'paused').toBe(false);
-        const verdict = clickVerdict(rig, pk, rows[pks.indexOf(pk)].fresh, clock.now());
+        const row = rows[pks.indexOf(pk)];
+        const verdict = clickVerdict(rig, pk, row.fresh, clock.now(), row.followsUs);
         if (verdict !== null) return { status: 'reviewed', verdict };
         pressed.push(pk);
         return { status: 'ok' };
@@ -153,7 +178,10 @@ test('P-PROT-1 (P5–P7): a prune run and the woven feed press only what is clea
           if (rules.paused) break;
         }
       } else await engine.run();
-      for (const pk of pressed) expect(clickVerdict(rig, pk, rows[pks.indexOf(pk)].fresh, clock.now())).toBeNull();
+      for (const pk of pressed) {
+        const row = rows[pks.indexOf(pk)];
+        expect(clickVerdict(rig, pk, row.fresh, clock.now(), row.followsUs)).toBeNull();
+      }
       expect(store.pruneCountSince(0)).toBe(pressed.length);
       if (rules.paused) expect(pressed).toEqual([]);
     }), { numRuns: 120 });

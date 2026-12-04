@@ -24,7 +24,7 @@ export const SECTION_COPY = {
   },
   protection: {
     title: 'Protection',
-    question: 'Epo never unfollows anyone protected here — not in its daily cycle, not when pruning, not during Boost — whether or not they follow you back.',
+    question: 'Epo never unfollows anyone protected here — not in its daily cycle, not when pruning, not during Boost. You choose whether bio keywords also keep people who don’t follow you back.',
     icon: 'shield-halved',
   },
   boost: { title: 'Boost', icon: 'bolt' },
