@@ -136,7 +136,7 @@ export interface EngineAcquisition {
 
 /**
  * The GENUINE end reasons that are positive evidence a target's USABLE pool is
- * done: 'no-more-pages' verified the end of the list, and 'coverage-cap' means
+ * done: 'no-more-pages' verified the end of the list (or found it capped), and 'coverage-cap' means
  * the coverage policy is deliberately satisfied (scraping deeper is a quality
  * dead-end by design — the target is finished for our purposes). Every other
  * genuine reason ('target-reached' / 'page-budget' / 'no-new-for-caller' /

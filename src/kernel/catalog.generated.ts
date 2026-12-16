@@ -398,6 +398,7 @@ export const KERNEL_GUARDS: Readonly<Partial<Record<string, string>>> = {
   "SURFACE_BOUNDS.scrubCountDigits": "Scrubbed counts keep this many significant digits at or above the floor.",
   "SURFACE_BOUNDS.scrubCountFloor": "Scrubbed counts below this are kept exactly.",
   "SURFACE_BOUNDS.listWalkFetchRetries": "A failed list page is retried once on its cursor; the next failure ends the walk, never as an end.",
+  "SURFACE_BOUNDS.listRepeatedWindowShare": "A probe page repeating more than this share of its rows re-served the window: an unverified end, never drift.",
   "SURFACE_BOUNDS.timeFloorMs": "Event times before 2010-01-01 UTC are a unit error, never a date (I9).",
   "HTTP_STATUS.okMin": "The first success status.",
   "HTTP_STATUS.okEnd": "The first status past the success range.",

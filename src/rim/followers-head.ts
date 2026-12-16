@@ -145,7 +145,8 @@ export async function walkFollowersHead(d: HeadWalkDeps, a: HeadWalkArgs): Promi
     logger.info('rim.followers-head: walk ended early, facts kept', { outcome, pages: walk.pages, newRows });
     return { outcome, pages: walk.pages, newRows, next: null, ...(walk.retryAt === undefined ? {} : { retryAt: walk.retryAt }) };
   }
-  const ended = walk.reason === 'no-more-pages';
+  // Only a clean end reaches the list's end: an unverified one (a re-served window) proves no contiguous head.
+  const ended = walk.reason === 'no-more-pages' && walk.stopDetail === undefined;
   const reachedFrontier = frontierIdx !== null || ended;
   const order = orderPairs(rows);
   const prior = a.prior?.order ?? { verdict: 'unverified' as const, pairs: 0, ordered: 0, at: 0 };

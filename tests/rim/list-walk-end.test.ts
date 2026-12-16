@@ -17,6 +17,8 @@ interface Row {
   name: string;
   continuation: Continuation;
   newRows: number;
+  /** Rows the page read (default: all of them new). */
+  pageRows?: number;
   state: WalkCursorState;
   form: 'paged' | 'whole-list' | 'sweep';
   want: StepDecision;
@@ -49,6 +51,18 @@ const ROWS: Row[] = [
     newRows: 5, state: at('offset', true), form: 'paged', want: { act: 'stop', reason: 'shape-mismatch', detail: 'end-claim-false' } },
   { name: 'a whole-list probe page with new rows stops', continuation: next('50'),
     newRows: 5, state: at('none', true), form: 'whole-list', want: { act: 'stop', reason: 'shape-mismatch', detail: 'end-claim-false' } },
+  // 2026-12-12 (issue 29): a source's followers came as one ~50-row window; the probe past it re-served that window
+  // re-ranked (a few rows new). That is the same window, not a page past a false end: unverified, never drift.
+  { name: 'a probe page that mostly repeats seen rows ends unverified: the window was re-served', continuation: FLAGS_FALSE,
+    newRows: 4, pageRows: 48, state: at('none', true), form: 'paged', want: { act: 'stop', reason: 'no-more-pages', detail: 'window-repeated' } },
+  { name: 'a re-served whole-list probe page ends the same way', continuation: next('50'),
+    newRows: 2, pageRows: 50, state: at('none', true), form: 'whole-list', want: { act: 'stop', reason: 'no-more-pages', detail: 'window-repeated' } },
+  { name: 'a probe page with mostly new rows and an end is still a false end claim', continuation: FLAGS_FALSE,
+    newRows: 30, pageRows: 48, state: at('offset', true), form: 'paged', want: { act: 'stop', reason: 'shape-mismatch', detail: 'end-claim-false' } },
+  { name: 'a re-served probe page with a server cursor still follows it', continuation: next('96'),
+    newRows: 4, pageRows: 48, state: at('offset', true), form: 'paged', want: { act: 'continue', cursor: '96', form: 'offset' } },
+  { name: 'a page that repeats outside a probe decides as before', continuation: FLAGS_FALSE,
+    newRows: 4, pageRows: 48, state: at('offset'), form: 'paged', want: { act: 'probe', cursor: 'probe:120', plainForm: false } },
   // 2026-11-13: the fixed-order following request answered a well-formed EMPTY page. Probing the plain form at
   // offset 0 asks the head of the list, so an empty or refused probe there would have "confirmed" an empty list.
   { name: 'an EMPTY whole-list page is no evidence: it stops and is never probed', continuation: FLAGS_FALSE,
@@ -70,7 +84,8 @@ const ROWS: Row[] = [
 
 describe('decideStep: the decision table', () => {
   test.each(ROWS.map((r) => [r.name, r] as const))('%s', (_name, r) => {
-    expect(decideStep({ continuation: r.continuation, newRows: r.newRows }, r.state, r.form, 120, probe)).toEqual(r.want);
+    const page = { continuation: r.continuation, newRows: r.newRows, pageRows: r.pageRows ?? r.newRows };
+    expect(decideStep(page, r.state, r.form, 120, probe)).toEqual(r.want);
   });
 });
 
@@ -84,6 +99,7 @@ const continuationArb: fc.Arbitrary<Continuation> = fc.oneof(
 const caseArb = fc.record({
   continuation: continuationArb,
   newRows: fc.nat({ max: 60 }),
+  repeated: fc.nat({ max: 60 }),
   state: fc.record({ lastForm: fc.constantFrom('none' as const, 'offset' as const, 'opaque' as const), probing: fc.boolean() }),
   form: fc.constantFrom('paged' as const, 'whole-list' as const, 'sweep' as const),
   rows: fc.nat({ max: 10_000 }),
@@ -91,12 +107,13 @@ const caseArb = fc.record({
 interface Case {
   continuation: Continuation;
   newRows: number;
+  repeated: number;
   state: WalkCursorState;
   form: 'paged' | 'whole-list' | 'sweep';
   rows: number;
 }
 const decide = (c: Case): StepDecision =>
-  decideStep({ continuation: c.continuation, newRows: c.newRows }, c.state, c.form, c.rows, probe);
+  decideStep({ continuation: c.continuation, newRows: c.newRows, pageRows: c.newRows + c.repeated }, c.state, c.form, c.rows, probe);
 
 describe('L-WALK', () => {
   const RUNS = { numRuns: 500, seed: 20261102 };
@@ -141,6 +158,15 @@ describe('L-WALK', () => {
     fc.assert(fc.property(caseArb, (c) => {
       const d = decide(c);
       return c.form !== 'sweep' || (d.act !== 'probe' && d.act !== 'complete');
+    }), RUNS);
+  });
+
+  test('a re-served window never completes and is never reported as drift', () => {
+    fc.assert(fc.property(caseArb, (c) => {
+      const d = decide(c);
+      if (d.act === 'stop' && d.detail === 'window-repeated') return c.state.probing && c.repeated > c.newRows;
+      return !(c.state.probing && c.newRows > 0 && c.repeated > c.newRows && c.continuation.kind === 'end'
+        && d.act === 'stop' && d.detail === 'end-claim-false');
     }), RUNS);
   });
 
