@@ -225,7 +225,7 @@ export class ListPageWalker {
       if (args.stopAfterPage?.(parsed.facts) === true) { reason = 'caller-stop'; break; }
 
       const newThisPage = observed.size - sizeBefore;
-      const step = decideStep({ continuation, newRows: newThisPage }, state, form, rows,
+      const step = decideStep({ continuation, newRows: newThisPage, pageRows: parsed.facts.length }, state, form, rows,
         (n) => SURFACE.listEndProbeCursor(n));
       if (step.act === 'complete') {
         complete = true;

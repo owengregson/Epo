@@ -148,3 +148,14 @@ canonical/completeness/field-presence pins. The six former synthetic differentia
 Reader results directly: conflicting/unsafe IDs, invalid relationship-map keys, normalized story types, actor
 aliases and implausible times. Historical shadow-drift vocabulary, persisted counters and fail-closed diagnostics
 remain readable; retirement does not erase old disagreements or require a store migration.
+
+## Amendment 2026-12-16 — a re-served window is not a false end claim
+
+Issue 29 (2026-12-12, surface 2026-08-12): a source's followers list answered one ~50-row page with no next
+marker, and the past-the-end probe answered the same window re-ranked (about 44 of 48 rows already seen). The walk
+called that `end-claim-false`, which paused exploration and cleanup although every page read canonically. A probe
+page whose repeated rows exceed `SURFACE_BOUNDS.listRepeatedWindowShare` (0.5) of its rows and that names no server
+cursor now ends the walk `no-more-pages` / `window-repeated`: `complete: false`, no end evidence, no drift report.
+No absence verdict can come from it, the followers head does not count it as reaching the list's end, and an
+acquisition walk treats the source as drained (nothing more of it can be read) instead of re-walking the same
+window. A probe page whose rows are mostly new is still `end-claim-false`. Not run: `npm run livetest`.

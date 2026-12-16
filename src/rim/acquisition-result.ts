@@ -3,7 +3,9 @@
  *
  * Genuine outcomes (the scrape ran and its result is trustworthy evidence
  * about the target's audience):
- *  - 'no-more-pages':     the walk VERIFIED the end of the target's list.
+ *  - 'no-more-pages':     the walk VERIFIED the end of the target's list, or the
+ *                         server re-served the window it already gave (a capped
+ *                         list: nothing more of it can be read).
  *  - 'target-reached':    this refill's new-pk demand was met.
  *  - 'coverage-cap':      the audience coverage cap is already spent (no fetch).
  *  - 'no-new-for-caller': consecutive pages held only rows the store already has.

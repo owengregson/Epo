@@ -292,6 +292,25 @@ test('new rows past a claimed end with no server cursor stop the walk — never 
   expect(scripts).toHaveLength(2);
 });
 
+test('a probe that re-serves the window it already gave ends unverified, never as drift (issue 29)', async () => {
+  const first = Array.from({ length: 10 }, (_, i) => String(100 + i));
+  const reranked = [...first.slice(1).reverse(), '200']; // nine repeats, one new: the same window re-ranked
+  const { walker, scripts } = harness([
+    okEnv(followersBody(first, null, false)), // end claim on page 1
+    okEnv(followersBody(reranked, null, false)), // the probe: the same window again
+    okEnv(followersBody([], null, false)), // never requested
+  ]);
+  const reports: string[] = [];
+  const report = reader.report.bind(reader);
+  const spy = jest.spyOn(reader, 'report').mockImplementation((s, at) => { reports.push(s.cls); report(s, at); });
+  const result = await walker.walkAll(baseArgs);
+  spy.mockRestore();
+  expect(result).toMatchObject({ complete: false, endConfirmed: false, reason: 'no-more-pages', stopDetail: 'window-repeated' });
+  expect(result.pks).toHaveLength(11);
+  expect(scripts).toHaveLength(2);
+  expect(reports).not.toContain('end-claim-false');
+});
+
 test('the FOLLOWING list pages the following endpoint', async () => {
   const { walker, scripts } = harness([
     okEnv(followersBody(['11'], null, false)),
